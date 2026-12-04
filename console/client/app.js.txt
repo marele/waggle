@@ -1256,7 +1256,8 @@
     $("#dfunnels").href = fURL(NOF);
     $("#dhome").href = link({ ...q, ...nof, v: "", site: "" }); $("#dsites").href = link({ ...q, ...nof, v: "sites", site: "" }); $("#dvisits").href = link({ ...q, v: "visits", site: "" }); $("#dsettings").href = link({ ...q, ...nof, v: "settings", site: "" });
     for (const d of document.querySelectorAll(".dock .d")) d.classList.toggle("on", d.dataset.v === view || (d.dataset.v === "more" && (view === "funnels" || view === "settings")));
-    DVIEW = view; closeDMenu();
+    if (view !== DVIEW) closeDMenu(); // a refresh of the same screen keeps it open
+    DVIEW = view;
   }
   // Phone dock: five items including Ask (the iOS rule), so Funnels and Settings live under More,
   // in a menu that grows up out of the button.
@@ -1271,6 +1272,7 @@
     const w = m.offsetWidth, left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
     m.style.left = left + "px"; m.style.bottom = innerHeight - r.top + 8 + "px"; m.style.setProperty("--mo", `${r.left + r.width / 2 - left}px 100%`);
     for (const a of m.querySelectorAll("a")) a.addEventListener("click", () => closeDMenu());
+    m.addEventListener("focusout", (ev) => { if (ev.relatedTarget && !m.contains(ev.relatedTarget) && ev.relatedTarget !== b) closeDMenu(); }); // Tab out closes it
     DMENU = m; b.setAttribute("aria-expanded", "true");
     if (!e.detail) m.querySelector("a").focus({ preventScroll: true }); // keyboard opens focus the first item; taps don't
   });
@@ -1278,7 +1280,7 @@
   addEventListener("keydown", (e) => {
     if (!DMENU) return;
     if (e.key === "Escape") { e.stopPropagation(); closeDMenu(true); return; }
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const it = [...DMENU.querySelectorAll("a")], i = it.indexOf(document.activeElement); it[(i + (e.key === "ArrowDown" ? 1 : it.length - 1)) % it.length].focus(); }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (DMENU.contains(document.activeElement) || document.activeElement === $("#dmore"))) { e.preventDefault(); const it = [...DMENU.querySelectorAll("a")], i = it.indexOf(document.activeElement); it[(i + (e.key === "ArrowDown" ? 1 : it.length - 1)) % it.length].focus(); }
   }, true);
 
   function sizes(root = document, charts = true) {
@@ -2001,6 +2003,7 @@
   const chatDemo = q.demo != null, demoIntro = chatDemo && q.ask === "1";
   let ask, askLoading, askEnabled = false, autoAsk = demoIntro;
   async function openAsk(demo = false) {
+    closeDMenu();
     if (!askEnabled) return;
     try {
       askLoading ||= import("/ask.js").then(({ askPanel }) => askPanel({
