@@ -11,12 +11,12 @@ Read this before you add or change a screen. The look is settled: dark, quiet, o
 |---|---|---|
 | Surfaces | `--canvas` `--well` `--sheet` `--card-hover-fill` `--raised` `--active` `--track` | `#0a0b0d` `#0f1013` `#121316` `#15161a` `#1c1f23` `#24272c` `#272a30` |
 | Glass | `--glass` + `--glass-filter` (menus, chart tooltip), `--dock-glass` + `--dock-filter` (dock, Ask button), `--hover-fill` | `#1c1f23c7` blur 24, `#1c1f23e6` blur 16, `#ffffff0f` |
-| Text | `--ink` (= `--strong`), `--sec`, `--ter` (= `--icon`), `--hover-ink` | `#edeef0` `#9ea3ad` `#858a94` `#ffffff` |
+| Text | `--ink` (= `--strong`), `--sec` = `--ter` = `--icon` (one muted grey), `--hover-ink` | `#edeef0` `#92969f` `#ffffff` |
 | Lines | `--line`, `--ring`, `--inset` | `#2b2f35` `#ffffff17` `#ffffff24` |
 | Meaning | `--up`, `--down`, `--warn` | `#3fb27f` `#e5674e` `#c98500` |
 | Series | `--s1` … `--s8`, `--lr` | sites and chart lines, in that order |
 | Shadows | `--ring-shadow` (controls), `--card-shadow` (cards, groups), `--float-shadow` (dock, Ask, sheets) | |
-| Radii | `--r-2` `--r-4` `--r-6` `--r-8` `--r-12` `--r-16` `--r-20` `--r-card` `--r-mark` `--r-full` | 2 4 6 8 12 16 20 24 · 25% · 999px |
+| Radii | `--r-2` `--r-4` `--r-8` `--r-16` `--r-card` `--r-full`, plus `--r-6` `--r-12` for concentric insets | 2 4 8 16 24 · 999px (6 12) |
 | Type | `--fs-N` / `--lh-N` pairs | see the type scale |
 | Spacing | `--sp-4` … `--sp-56` | the 4-grid |
 | Motion | `--out` (the one ease), `--fast` `--mid` `--slow` | `cubic-bezier(.16,1,.3,1)`, .12s, .24s, .42s |
@@ -30,7 +30,8 @@ Two jobs: a huge light number, and small text that labels it. Nothing in between
 |---|---|---|
 | Hero number (`.huge`) | 96/88 · 300 | 72/72 · 300 |
 | Page title (`.bhead h1`) | 40/48 · 400 | 32/40 |
-| Big number in a card (`.big`), Ask card lead | 32/40 · 400 | 24/32 (KPI cards 20/28) |
+| Big number in a card (`.big`) | 24/32 · 400 | 24/32 (KPI cards 20/28) |
+| Ask card lead (`.abox .dcard .lead b`) | 32/40 · 400 | 32/40 |
 | Quiet numbers, chart title, state titles (`.nums b`, `.hero h2`, `.state h3`, `.es-card h3`) | 24/32 · 400 | 20/28 (`.state h3` stays 24/32) |
 | Card titles, page text, lead sentence (`.theme h3`, `.leadband p`, `.flab h2`) | 16/24 · 500 (titles) or 400 (text) | 16/24 |
 | Dense rows: Settings values, Ask chat, fields (`.kv`, `.srow`, `.field`, `.abox`, `.lnk`) | **14/20 · 400** | 16/24 |
@@ -47,8 +48,7 @@ Two jobs: a huge light number, and small text that labels it. Nothing in between
 | Token | Use it for |
 |---|---|
 | `--ink` | values, row names, titles, anything you read first |
-| `--sec` | supporting text: card prose, Settings keys, button labels, secondary values |
-| `--ter` | labels, captions, units, axes, timestamps, placeholders, icons at rest |
+| `--sec` = `--ter` | everything that isn't ink: card prose, Settings keys, button labels, secondary values, labels, captions, units, axes, timestamps, placeholders, icons at rest. Two names, one value (`#92969f`): the roles stay apart in the code, the page shows one grey |
 | `--up` / `--down` | change (deltas, pills), live dots, errors and destructive confirms |
 | `--hover-ink` | only on hover, to lift ink one step |
 | `--canvas` | text on an ink fill (the setup page’s primary button) |
@@ -59,26 +59,24 @@ Code snippets (the Funnels “Add an event” box) colour their tokens: `--code-
 
 ## Spacing
 
-The 4-grid: 4, 8, 12, 16, 20, 24, 32, 40, 48, 56. Cards pad 20 (16 on phones); grids gap 16 (12 for phone KPI pairs); page sections sit 16 apart.
+The 4-grid: 4, 8, 12, 16, 20, 24, 32, 40, 48, 56. Cards pad 20 (16 on phones, KPI tiles included; phone list, table and map headers sit 12 from the card top); grids gap 16 (12 for phone KPI pairs); page sections sit 16 apart.
 
-Three values live only inside small controls, where the 24–28px control height sets them: 2 (segmented inset, dock item gap), 6 (icon-to-label gap, chip inner), 10 (button and segment side padding). Don’t use them for layout.
+No 6, 10 or 14 in paddings and gaps: buttons, chips, segments, pills and tooltips pad 8 or 12, icon-to-label gaps are 8. 2 lives only in insets (the segmented control's inset) and the dock's micro-gaps; the dock and Ask button keep their 6/10 item padding, as on stats.
 
-Two derived alignment values, kept on purpose: Settings and setup labels sit 14 down (`.flab`, setup `.lab`) so a 24px title centres on the first 52px (setup: 44px) row beside it, and 38 on the first Settings section (14 + the 24px column header).
+One derived alignment value, kept on purpose: the first Settings section's label sits 38 down (16 + the column header). Settings labels sit 16 down (`.flab`); the setup page keeps its own 14 (setup `.lab`).
 
 ## Radii
 
 | Radius | Where |
 |---|---|
 | 24 squircle (16 without `corner-shape`) | cards (`.card`) |
-| 20 | the Ask panel |
-| 16 | dock, Ask button, keyboard sheet, user bubble |
-| 12 | Settings groups (`.grp`), dock items, menus, banners, toasts, Ask card |
-| 8 | buttons, segmented controls, code boxes, chart callouts, tooltips |
-| 6 | segment buttons, filter chips, fields, menu rows, skeleton blocks |
-| 4 | pills |
-| 2 | flags, chart bars |
-| 25% | site marks (`.mk`) and swatches (`.sw`), at any size |
-| full | tracks, dots, round buttons, step numbers |
+| 16 | surfaces: the Ask panel, dock, Ask button, menus, Settings groups (`.grp`), banners, toasts, Ask card, Ask field, user bubble, funnel wells |
+| 12 | concentric only: dock items, phone Ask header buttons |
+| 8 | controls: buttons, segmented controls, filter chips, fields, menu rows, code boxes, chart callouts, tooltips, calendar days, large site marks (32) |
+| 6 | concentric only: segment buttons inside a `.seg`, fills inside a rounded bar; skeleton blocks |
+| 4 | small: pills, site marks (12–20), row tracks (6px high) |
+| 2 | flags, swatches, chart bars |
+| full | dots, round buttons, step numbers |
 
 ## Icon sizes
 

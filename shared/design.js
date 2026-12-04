@@ -13,15 +13,15 @@ export const DESIGN = {
     phone: { 12: [16, 20], 16: [24], 20: [28], 24: [32], 32: [40], 72: [72] },
   },
   weights: [300, 400, 500, 600],
-  // text colours: ink, secondary, tertiary, up, down; canvas = text on an ink fill (primary button)
-  text: { ink: "#edeef0", sec: "#9ea3ad", ter: "#858a94", up: "#3fb27f", down: "#e5674e", canvas: "#0a0b0d" },
+  // text colours: ink, one muted grey (sec = ter), up, down; canvas = text on an ink fill (primary button)
+  text: { ink: "#edeef0", sec: "#92969f", ter: "#92969f", up: "#3fb27f", down: "#e5674e", canvas: "#0a0b0d" },
   // the light toast is the one inverted surface: its own ink, secondary and tertiary
   toast: ["#0a0b0d", "#50545c", "#6c717b", "#ffffff"],
   // code snippets only (keywords, strings, functions, numbers): the Funnels "Add an event" box
   code: ["#c3a6ff", "#8fd3a8", "#7fb8ff", "#ffc27a"],
-  // radii in px, plus 25% (site marks, swatches) and 50%; anything at least half the box's short side counts as round
-  radii: [2, 4, 6, 8, 12, 16, 20, 24],
-  radiiPct: ["25%", "50%"],
+  // radii in px (2 4 8 16, 6 and 12 as concentric insets, 24 squircle cards), plus 50%; anything at least half the box's short side counts as round
+  radii: [2, 4, 6, 8, 12, 16, 24],
+  radiiPct: ["50%"],
 };
 
 // Runs inside the page (shots.mjs passes it to Runtime.evaluate). Returns the first offenders as

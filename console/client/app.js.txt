@@ -246,7 +246,9 @@
 
   // ── the dot map (country dots light up by visits) ──────────────────────────────────────────────
   let WORLD = null, worldLoading = null, CDOTS = null;
-  function countryDots() { if (CDOTS) return CDOTS; CDOTS = {}; const P = 6; for (const [c, r, i] of WORLD.dots) { const cc = i >= 0 ? WORLD.cc[i] || "" : ""; if (!cc) continue; (CDOTS[cc] = CDOTS[cc] || []).push([c * P + P / 2, r * P + P / 2]); } return CDOTS; }
+  function countryDots() { if (CDOTS) return CDOTS; CDOTS = {}; const P = 6; for (const [c, r, i] of WORLD.dots) { const cc = i >= 0 ? WORLD.cc[i] || "" : ""; if (!cc) continue; (CDOTS[cc] = CDOTS[cc] || []).push([c * P + P / 2 + (r % 2 ? P / 2 : 0), r * P + P / 2]); } return CDOTS; }
+  // a pointy-top hexagon around (x, y), radius R: odd rows sit half a cell over, so the map reads as a honeycomb (the comb mark's geometry)
+  const HX = (x, y, R) => { const a = (0.866 * R).toFixed(2), b = (R / 2).toFixed(2); return `M${x} ${(y - R).toFixed(2)}l${a} ${b}v${R}l-${a} ${b}l-${a} -${b}v-${R}z`; };
   function paintMap(list, id = "worldmap-slot", here = "") {
     const slot = document.getElementById(id);
     if (!slot) return;
@@ -255,9 +257,9 @@
       return;
     }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "world"); svg.setAttribute("viewBox", `0 0 ${WORLD.w * 6} ${WORLD.h * 6}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Visits by country");
+    svg.setAttribute("class", "world"); svg.setAttribute("viewBox", `0 0 ${WORLD.w * 6 + 3} ${WORLD.h * 6}`); // + half a cell: odd rows sit half a cell right svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Visits by country");
     const m = new Map((list || []).filter(([k]) => k)); const mx = Math.max(1, ...m.values());
-    svg.innerHTML = Object.entries(countryDots()).map(([cc, points]) => { const n = m.get(cc); return `<g data-cc="${cc}" class="${cc === here ? "here" : n ? "lit" : "dot"}"${n ? ` fill="var(--ink)" fill-opacity="${(0.35 + 0.65 * Math.sqrt(n / mx)).toFixed(2)}"` : ""}><title>${n ? esc(`${ctry(cc)}: ${fmt(n)}`) : ""}</title>${points.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.6"/>`).join("")}</g>`; }).join("");
+    svg.innerHTML = Object.entries(countryDots()).map(([cc, points]) => { const n = m.get(cc); return `<g data-cc="${cc}" class="${cc === here ? "here" : n ? "lit" : "dot"}"${n ? (() => { const o = (0.35 + 0.65 * Math.sqrt(n / mx)).toFixed(2); return ` fill="var(--ink)" fill-opacity="${o}" stroke-opacity="${o}"`; })() : ""}><title>${n ? esc(`${ctry(cc)}: ${fmt(n)}`) : ""}</title><path d="${points.map(([x, y]) => HX(x, y, 2.6)).join("")}"/></g>`; }).join("");
     slot.replaceWith(svg);
     if (PINGQ.length) { const l = PINGQ; PINGQ = []; pingMap(l); }
   }
