@@ -78,7 +78,10 @@
   const flag = (c) => (c && /^[A-Za-z]{2}$/.test(c) && c !== "XX" ? `<img class="flag" src="/flag/${c.toLowerCase()}.svg" alt="" width="16" height="12" loading="lazy">` : `<i class="flag"></i>`);
   const regions = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch { return null; } })();
   const ctry = (c) => { if (!c || c === "XX" || c === "T1") return "Unknown"; try { return (regions && regions.of(c)) || c; } catch { return c; } };
-  const source = (k) => (!k ? "Direct / unknown" : k.startsWith("utm:") ? `${k.slice(4)} (utm)` : k.replace(/^www\./, ""));
+  // Well-known referrers by name (apps send their package id, link shorteners their own host).
+  const REFS = [[/teams\.public\.onecdn\.static\.microsoft$|(^|\.)teams\.(microsoft|live)\.com$|(^|\.)teams\.cdn\.office\.net$/, "Microsoft Teams"], [/(^|\.)slack\.com$|^com\.slack/, "Slack"], [/^lnkd\.in$|(^|\.)linkedin\.com$|^com\.linkedin/, "LinkedIn"], [/^t\.co$|^(x|twitter)\.com$/, "X"], [/(^|\.)facebook\.com$|^com\.facebook/, "Facebook"], [/(^|\.)instagram\.com$|^com\.instagram/, "Instagram"], [/(^|\.)reddit\.com$/, "Reddit"], [/^news\.ycombinator\.com$/, "Hacker News"], [/^mail\.google\.com$|^com\.google\.android\.gm$/, "Gmail"], [/^google\.[a-z.]+$|^com\.google\.android\.googlequicksearchbox$/, "Google"], [/(^|\.)bing\.com$/, "Bing"], [/^duckduckgo\.com$/, "DuckDuckGo"], [/^(chatgpt\.com|chat\.openai\.com)$/, "ChatGPT"], [/^claude\.ai$/, "Claude"], [/(^|\.)perplexity\.ai$/, "Perplexity"], [/(^|\.)github\.com$/, "GitHub"], [/(^|\.)youtube\.com$|^youtu\.be$/, "YouTube"], [/^outlook\.(live|office|office365)\.com$/, "Outlook"]];
+  const refHost = (h) => { h = String(h).replace(/^www\./, ""); for (const [re, n] of REFS) if (re.test(h)) return n; return h; };
+  const source = (k) => (!k ? "Direct / unknown" : k.startsWith("utm:") ? `${k.slice(4)} (utm)` : refHost(k));
   function snippet(v) { return `<script defer referrerpolicy="no-referrer" src="${v.collector || "https://YOUR-COLLECTOR"}/w.js"></script>`; }
   const pct = (a, b) => (b > 0 && a != null ? Math.round(((a - b) / b) * 100) : null);
 
@@ -93,10 +96,15 @@
     const p = vals.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
     return `<svg class="viz" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline class="data" points="${p}" fill="none" stroke="${c}" stroke-width="1.5"/></svg>`;
   }
-  function rows(list, { c, click, max = 6, lab = (k) => esc(k), num = fmt, pre, site, whole } = {}, empty = "Nothing in this range yet") {
+  // A site's last 7 days beside its count (Home Sites); the last day is the dot.
+  function rowSpark(vals, c) {
+    const n = vals.length, mx = Math.max(1, ...vals), W = 40, H = 12, ps = vals.map((v, i) => [((i / Math.max(1, n - 1)) * (W - 3) + 1.5).toFixed(1), (H - 1.5 - (v / mx) * (H - 3)).toFixed(1)]);
+    return `<svg class="spk" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline points="${ps.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${c}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${ps[n - 1][0]}" cy="${ps[n - 1][1]}" r="1.5" fill="${c}"/></svg>`;
+  }
+  function rows(list, { c, click, max = 6, lab = (k) => esc(k), num = fmt, pre, site, whole, trend } = {}, empty = "Nothing in this range yet") {
     if (!list || !list.length) return `<p class="empty">${empty}</p>`;
     const tot = whole != null ? whole : list.reduce((a, x) => a + x[1], 0), mx = list[0][1] || 1; // share of the whole range
-    return list.slice(0, max).map((x) => `<div class="row${click ? " click" : ""}"${click ? ` data-go="${esc(click(x))}"` : ""}><div class="k">${site && x[2] ? mark(x[2], "sm") : ""}${pre ? pre(x[0], x) : ""}<span>${lab(x[0], x)}</span></div><div class="n">${num(x[1])}</div><div class="p">${tot ? Math.round((x[1] / tot) * 100) + "%" : ""}</div><div class="track"><i data-w="${((x[1] / mx) * 100).toFixed(1)}" data-c="${esc(c || (x[2] ? color(x[2]) : "var(--sec)"))}"></i></div></div>`).join("");
+    return list.slice(0, max).map((x) => `<div class="row${click ? " click" : ""}"${click ? ` data-go="${esc(click(x))}"` : ""}><div class="k">${site && x[2] ? mark(x[2], "sm") : ""}${pre ? pre(x[0], x) : ""}<span>${lab(x[0], x)}</span>${trend ? rowSpark(trend(x), c || (x[2] ? color(x[2]) : "var(--sec)")) : ""}</div><div class="n">${num(x[1])}</div><div class="p">${tot ? Math.round((x[1] / tot) * 100) + "%" : ""}</div><div class="track"><i data-w="${((x[1] / mx) * 100).toFixed(1)}" data-c="${esc(c || (x[2] ? color(x[2]) : "var(--sec)"))}"></i></div></div>`).join("");
   }
   const board = (title, sub, body, id) => `<div class="card board rv"${id ? ` id="${id}"` : ""}><div class="hd">${title}<span>${sub}</span></div>${body}</div>`;
   // approx: either period was sampled, so the change is between estimates (shown with ~)
@@ -391,7 +399,7 @@
     const L = v.latest || [];
     const lastHour = L.filter((x) => Date.now() - Date.parse(x.t) < 3600e3).length;
     const l0 = L[0];
-    const nowCard = r.includesNow ? `<div class="card theme rv"><h3>Right now<span class="pill"><span class="sw" data-c="var(--up)"></span>${lastHour >= 12 ? "12+" : fmt(lastHour)} page ${lastHour === 1 ? "view" : "views"} in the last hour</span></h3><p>${l0 ? `Latest page view ${ago(l0.t)}: ${esc(l0.site)}${l0.path && l0.path !== "/" ? " " + esc(l0.path) : ""}, from ${flag(l0.country)} ${esc(ctry(l0.country))}${l0.utm ? ` via ${esc(l0.utm)} (utm)` : l0.ref ? ` via ${esc(l0.ref)}` : ""}, on ${esc(l0.device)}.` : "No visits yet today."}</p></div>` : "";
+    const nowCard = r.includesNow ? `<div class="card theme rv"><h3>Right now<span class="pill"><span class="sw" data-c="var(--up)"></span>${lastHour >= 12 ? "12+" : fmt(lastHour)} page ${lastHour === 1 ? "view" : "views"} in the last hour</span></h3><p>${l0 ? `Latest page view ${ago(l0.t)}: ${esc(l0.site)}${l0.path && l0.path !== "/" ? " " + esc(l0.path) : ""}, from ${flag(l0.country)} ${esc(ctry(l0.country))}${l0.utm ? ` via ${esc(l0.utm)} (utm)` : l0.ref ? ` via ${esc(refHost(l0.ref))}` : ""}, on ${esc(cap(l0.device || "unknown"))}.` : "No visits yet today."}</p></div>` : "";
     const sr = (v.boards && v.boards.sources) || [];
     const srcTot = tot;
     const srcCard = sr.length ? `<div class="card theme rv"><h3>${esc(cap(source(sr[0].key)))} sent the most${srcTot ? `<span class="pill"><span class="sw" data-c="var(--sec)"></span>${Math.round((sr[0].visits / srcTot) * 100)}% of visits</span>` : ""}</h3><p>${fmt(sr[0].visits)} visits${sr[1] ? `, then ${esc(source(sr[1].key))} with ${fmt(sr[1].visits)}` : ""}${sr[2] ? ` and ${esc(source(sr[2].key))} with ${fmt(sr[2].visits)}` : ""}.</p></div>` : "";
@@ -407,8 +415,9 @@
     const ct = (v.boards && v.boards.countries) || null;
     const mapCard = `<section class="card mapcard rv"><div class="m"><div class="hd2">Where visits come from<span>${ct ? ct.filter((x) => x.key).length : 0} ${ct && ct.filter((x) => x.key).length === 1 ? "country" : "countries"} · ${esc(rlab.toLowerCase())}</span></div><svg id="worldmap-slot"></svg></div>${board("Countries", esc(rlab), ct ? rows(ct.map((x) => [x.key, x.visits]), { c: "var(--sec)", pre: (k) => flag(k), lab: (k) => esc(ctry(k)), max: 7, whole: tot ?? 0, click: (x) => vlink({ fc: x[0] || "XX" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}</section>`;
     const B = v.boards || {};
+    const wk = Array.from({ length: 7 }, (_, i) => dayAdd(r.last, i - 6)).filter((d) => S.some((x) => x.d === d)); // the 7 days up to the range's last
     const boards = `<section class="grid4 mt">
-      ${board("Sites", esc(rlab), v.sites ? rows(per.map((s) => [s.site, s.visits, s.site]), { click: (x) => siteLink(x[2]), max: 7, site: true, whole: tot ?? 0 }) : `<p class="empty">Couldn’t load this just now.</p>`, "bsites")}
+      ${board("Sites", esc(rlab), v.sites ? rows(per.map((s) => [s.site, s.visits, s.site]), { click: (x) => siteLink(x[2]), max: 7, site: true, whole: tot ?? 0, trend: wk.length > 1 ? (x) => { const m = (per.find((s) => s.site === x[2]) || {}).series || {}; return wk.map((d) => (m[d] && m[d].visits) || 0); } : null }) : `<p class="empty">Couldn’t load this just now.</p>`, "bsites")}
       ${board("Referrers", esc(rlab), B.sources ? rows(B.sources.map((x) => [x.key, x.visits]), { c: "var(--sec)", lab: (k) => esc(source(k)), whole: tot ?? 0, click: (x) => vlink({ fr: x[0] || "(direct)" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
       ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views, x.site]), { lab: (k, x) => esc((multi ? x[2] + " · " : "") + (k || "/")), site: multi, whole: pv ?? 0, click: (x) => vlink({ fs: x[2], fp: x[0] || "/" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
       ${board("Devices", esc(rlab), B.devices ? rows(B.devices.map((x) => [x.key, x.visits]), { c: "var(--sec)", lab: (k) => esc(cap(k || "unknown")), whole: tot ?? 0, click: (x) => vlink({ fd: x[0] || "unknown" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
@@ -433,7 +442,7 @@
   // ── the latest page views (exact), Home and the site page ────────────────────────────────────
   function latestTable(v, multi, max) {
     const r = v.range, tz = v.timezone, L = v.latest || [];
-    return L.length || r.includesNow || v.latest === null ? `<section class="card tbl rv mt" id="latest"><div class="hd">${r.includesNow ? "Latest page views" : "Last page views in this range"}<span><i class="hm">${v.latestSampled ? "may be a sample" : v.latestSampled === false ? "exact" : "newest kept"} · ${fmt(Math.min(max, L.length))} shown</i></span></div><table><thead><tr><th>When</th>${multi ? "<th>Site</th>" : ""}<th>Page</th><th class="hide-s">From</th><th class="hide-s">Country</th><th class="hide-s">Device</th></tr></thead><tbody>${v.latest === null ? `<tr><td colspan="6" class="dim">Couldn’t load this just now.</td></tr>` : L.length ? L.slice(0, max).map((x) => `<tr><td title="${esc(nice(new Date(x.t).toLocaleDateString("en-CA", { timeZone: tz })) + " " + clock(x.t, tz))}">${ago(x.t)}</td>${multi ? `<td>${mark(x.site, "sm")}${esc(x.site)}</td>` : ""}<td>${esc(x.path)}</td><td class="hide-s ${x.ref || x.utm ? "" : "dim"}">${x.visit ? esc(x.utm ? x.utm + " (utm)" : x.ref ? x.ref : "Direct") : x.nav === "reload" ? "Reload" : "Within the site"}</td><td class="hide-s">${flag(x.country)}${esc(ctry(x.country))}</td><td class="hide-s dim">${esc(x.device)} · ${esc(x.browser)}</td></tr>`).join("") : `<tr><td colspan="6" class="dim">No visits yet today</td></tr>`}</tbody></table></section>` : "";
+    return L.length || r.includesNow || v.latest === null ? `<section class="card tbl rv mt" id="latest"><div class="hd">${r.includesNow ? "Latest page views" : "Last page views in this range"}<span><i class="hm">${v.latestSampled ? "may be a sample" : v.latestSampled === false ? "exact" : "newest kept"} · ${fmt(Math.min(max, L.length))} shown</i></span></div><table><thead><tr><th>When</th>${multi ? `<th class="hide-s">Site</th>` : ""}<th>Page</th><th class="hide-s">From</th><th class="hide-s">Country</th><th class="hide-s">Device</th></tr></thead><tbody>${v.latest === null ? `<tr><td colspan="6" class="dim">Couldn’t load this just now.</td></tr>` : L.length ? L.slice(0, max).map((x) => `<tr><td title="${esc(nice(new Date(x.t).toLocaleDateString("en-CA", { timeZone: tz })) + " " + clock(x.t, tz))}">${ago(x.t)}</td>${multi ? `<td class="hide-s">${mark(x.site, "sm")}${esc(x.site)}</td>` : ""}<td class="pg">${multi ? mark(x.site, "sm pm") : ""}${esc(x.path)}</td><td class="hide-s ${x.ref || x.utm ? "" : "dim"}">${x.visit ? esc(x.utm ? x.utm + " (utm)" : x.ref ? refHost(x.ref) : "Direct") : x.nav === "reload" ? "Reload" : "Within the site"}</td><td class="hide-s">${flag(x.country)}${esc(ctry(x.country))}</td><td class="hide-s dim">${esc(cap(x.device || "unknown"))} · ${esc(x.browser)}</td></tr>`).join("") : `<tr><td colspan="6" class="dim">No visits yet today</td></tr>`}</tbody></table></section>` : "";
   }
 
   // ── one site: the console's site page (header back to Sites, four tiles, hero, four boards, latest) ─
@@ -954,7 +963,15 @@
   function sinceLine(v) {
     if (!prevOk(v)) return "";
     const nv = v.sites.reduce((a, s) => a + Math.max(0, s.visits - (PREV.v[s.site] || 0)), 0), at = clock(new Date(PREV.t).toISOString(), v.timezone);
-    return `<div class="since${nv ? " has" : ""}"><i></i>${nv ? `+${fmt(nv)} ${nv === 1 ? "visit" : "visits"} since you looked at ${at}` : `Nothing new since ${at}`}</div>`;
+    let more = "";
+    if (nv) { // where the new visits went (per-site deltas) and came from (exact latest rows since then)
+      const ds = v.sites.map((s) => [s.site, Math.max(0, s.visits - (PREV.v[s.site] || 0))]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]);
+      const m = new Map(); for (const x of v.latest || []) if (x.visit && (x.ref || x.utm) && Date.parse(x.t) > PREV.t) { const k = x.utm ? x.utm + " (utm)" : refHost(x.ref); m.set(k, (m.get(k) || 0) + 1); }
+      const ref = [...m].sort((a, b) => b[1] - a[1])[0];
+      if (ds.length > 1 || (ds[0] && ds[0][1] > 1)) more += ` · most to ${esc(ds[0][0])}`;
+      if (ref) more += ` · ${fmt(ref[1])} from ${esc(ref[0])}`;
+    }
+    return `<div class="since${nv ? " has" : ""}"><i></i><span>${nv ? `+${fmt(nv)} ${nv === 1 ? "visit" : "visits"} since you looked at ${at}` : `Nothing new since ${at}`}${more ? `<span class="sm2">${more}</span>` : ""}</span></div>`;
   }
   addEventListener("pagehide", snapshot);
   const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} } };

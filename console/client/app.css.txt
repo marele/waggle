@@ -217,13 +217,15 @@ td.dim{color:var(--ter)}
 /* site marks */
 .mk{width:20px;height:20px;border-radius:var(--r-mark);flex:none;display:inline-block;object-fit:cover;box-shadow:#ffffff1f 0 0 0 .5px;vertical-align:-5px}
 .mk.sm{width:16px;height:16px;border-radius:var(--r-mark);vertical-align:-3px}
+td .mk.pm{display:none;margin-right:8px}
+.row .k .spk{width:40px;height:12px;flex:none;margin-left:auto;opacity:.9}
 .mk.lg{width:32px;height:32px;border-radius:var(--r-mark)}
 i.mk{background:var(--c)}
 td .mk{margin-right:8px}
 .bhead h1 .mk{align-self:center}
 /* since you last looked */
 .since{display:flex;align-items:center;gap:8px;margin-bottom:12px;color:var(--ter);font-size:12px;line-height:16px}
-.since.has{color:var(--up)}
+.since.has{color:var(--up)}.since .sm2{color:var(--ter)}
 .since i,.newdot{width:6px;height:6px;border-radius:50%;background:var(--up);flex:none;box-shadow:#3fb27f40 0 0 0 3px}
 .since:not(.has) i{background:var(--ter);box-shadow:none}
 .newdot{display:inline-block;margin-left:4px}
@@ -483,9 +485,10 @@ html.ask-float{overflow:hidden}
   .dock .d{min-width:56px}
   .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.qrow{grid-template-columns:16px minmax(0,1fr) auto;height:48px;font-size:16px;line-height:24px}.qrow .z{display:none}
   .hide-s{display:none}
+  td .mk.pm{display:inline-block}
   input,textarea,.abox textarea,.fmenu input{font-size:16px}
   .abox .field{margin:0 16px max(24px,calc(env(safe-area-inset-bottom) + 12px));min-height:56px;border-radius:16px;padding:8px 8px 8px 16px;align-items:center}.abox textarea{height:40px;padding:8px 0}.abox .send{width:40px;height:40px}.abox .send svg{width:16px;height:16px}.abox .me,.abox .tx{font-size:16px;line-height:24px}.abox .me{text-wrap:balance}.abox .tx{text-wrap:pretty}
-  td{padding:12px 16px;max-width:140px;height:52px}
+  td{padding:12px 16px;max-width:140px;height:52px}td.pg{max-width:220px}
   #latest table{table-layout:fixed}#latest th:first-child,#latest td:first-child{width:116px} /* the row fits the phone; long paths end in … */
   .board{padding:16px 16px 8px}.board .hd{font-size:16px;line-height:24px;padding-bottom:12px}.board .hd span{font-size:16px;line-height:24px}
   .row{font-size:16px;line-height:24px;padding:10px 0 12px;min-height:44px}.row.click::before{inset:-2px -8px 0}.row .k,.row .n,.row .p{font-size:16px;line-height:24px}
