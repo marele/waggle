@@ -62,6 +62,8 @@ export async function view(url, env, cfg, version, now = new Date(), { visitLimi
       // A range cut by the 90 days kept is labelled by the days it really covers.
       label: x.clipped ? `${short(x.first)} – ${short(x.last)} (oldest kept)` : label(range, tz, now),
       prev: x.canPrev ? step(range, -1, tz, now).to : null, next: x.canNext ? step(range, 1, tz, now).to : null,
+      // A custom span keeps its length when stepped: ‹ › need its first day too (r=span&from=…&to=…).
+      ...(range.kind === "span" ? { from: range.from, prevFrom: x.canPrev ? step(range, -1, tz, now).from : null, nextFrom: x.canNext ? step(range, 1, tz, now).from : null } : {}),
       first: x.first, last: x.last, today: x.days.length ? x.days[x.days.length - 1] : x.last, partialCompare: x.prev.partial, clipped: x.clipped,
     },
   };

@@ -18,6 +18,7 @@ const CHROME = process.env.CHROME || ["/Applications/Google Chrome.app/Contents/
 if (!CHROME) { console.log("No Chrome found; set CHROME=/path/to/chrome"); process.exit(0); }
 
 // [name, query, must-have selector, options]
+const DAYS_AGO = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10); // custom spans stay inside the 90 days kept
 const STATES = [
   ["today", "demo=7", ".leadband .huge"],
   ["seven-days", "demo=7&r=7d", "#hchart path.data"],
@@ -67,6 +68,9 @@ const STATES = [
   ["notes-pins", "demo=7&r=7d", "#hchart .npin"],
   ["notes-menu", "demo=7", ".nmenu .nform .nsave", { click: ["#notesbtn"] }],
   ["notes-site", "demo=7&r=30d&site=example.com", "#hchart .npin"],
+  // custom range: a 5-day span from the calendar, and the calendar open on it
+  ["range-custom", `demo=7&r=span&from=${DAYS_AGO(9)}&to=${DAYS_AGO(5)}`, "#rmore[aria-pressed=true]"],
+  ["range-calendar", `demo=7&r=span&from=${DAYS_AGO(9)}&to=${DAYS_AGO(5)}`, ".cal .cd.end", { click: ["#rmore", "[data-cal]"], phoneClick: ["#rbtn", "[data-cal]"] }],
   ["visits-filtered", "demo=7&v=visits&r=7d&fc=US&fr=google.com", ".fchip"],
   ["visits-none", "demo=7&v=visits&fc=JP&fr=github.com&fd=tablet", ".feed .empty"],
   // since you last looked: a snapshot from two hours ago with nothing counted yet
@@ -214,7 +218,7 @@ for (const [name, query, must, opt = {}] of STATES) {
       })()` }, sessionId);
       if (flow.result?.exceptionDetails) errors.push(flow.result.exceptionDetails.exception?.description || "Funnels flow failed");
     }
-    for (const sel of opt.click || []) { await ev(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: "center" }); document.querySelector(${JSON.stringify(sel)})?.click()`); await sleep(400); } // open a menu or step through a control
+    for (const sel of (w < 640 && opt.phoneClick) || opt.click || []) { await ev(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: "center" }); document.querySelector(${JSON.stringify(sel)})?.click()`); await sleep(400); } // open a menu or step through a control
     const has = await ev(`!!document.querySelector(${JSON.stringify(must)})`);
     const overflow = await ev("document.documentElement.scrollWidth - innerWidth");
     const design = (await ev(`(${check})(${JSON.stringify(DESIGN)}, innerWidth)`)) || ["design check didn't run"];

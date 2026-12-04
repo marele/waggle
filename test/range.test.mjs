@@ -106,3 +106,24 @@ test("codex 2a round 2: previous day with a clock change, clipped labels", async
   assert.equal(b.range.label, "4 Sep – 4 Sep (oldest kept)");
   assert.equal(b.prevTotal, null); // nothing compared
 });
+
+test("custom span: kept in r=span&from&to, validated, stepped by its own length", async () => {
+  assert.deepEqual(parseRange({ r: "span", from: "2026-11-20", to: "2026-11-24" }, TZ, NOW), { kind: "span", from: "2026-11-20", to: "2026-11-24" });
+  // bad spans fall back: reversed, a future end, an end older than what's kept, longer than 90 days, impossible dates
+  for (const q of [{ from: "2026-11-24", to: "2026-11-20" }, { from: "2026-11-30", to: "2026-12-05" }, { from: "2026-01-01", to: "2026-02-01" },
+    { from: "2026-08-01", to: "2026-12-01" }, { from: "2026-11-31", to: "2026-12-01" }, { from: "x", to: "2026-12-01" }])
+    assert.equal(parseRange({ r: "span", ...q }, TZ, NOW).kind, "day", JSON.stringify(q));
+  const r = { kind: "span", from: "2026-11-20", to: "2026-11-24" };
+  assert.deepEqual(step(r, -1, TZ, NOW), { kind: "span", from: "2026-11-15", to: "2026-11-19" });
+  assert.deepEqual(step(r, 1, TZ, NOW), { kind: "span", from: "2026-11-25", to: "2026-11-29" });
+  assert.deepEqual(step({ kind: "span", from: "2026-11-28", to: "2026-11-30" }, 1, TZ, NOW), { kind: "span", from: "2026-11-30", to: "2026-12-02" }); // never past today
+  assert.equal(label(r, TZ, NOW), "20–24 Nov");
+  assert.equal(label({ kind: "span", from: "2026-11-29", to: "2026-12-01" }, TZ, NOW), "29 Nov – 1 Dec");
+  const { view } = await import("../console/src/view.js");
+  const [, b] = await view(new URL("https://x/api/view?demo=7&r=span&from=2026-11-20&to=2026-11-24"), {}, { sites: [], timezone: TZ, name: "" }, "t", NOW);
+  assert.deepEqual([b.range.kind, b.range.from, b.range.to, b.range.prev, b.range.prevFrom, b.range.next, b.range.nextFrom], ["span", "2026-11-20", "2026-11-24", "2026-11-19", "2026-11-15", "2026-11-29", "2026-11-25"]);
+  assert.equal(b.range.versus, "vs the previous period");
+  assert.equal(b.series.filter((d) => d.d >= b.range.first && d.d <= b.range.last).length, 5);
+  const [, t] = await view(new URL("https://x/api/view?demo=7&r=7d"), {}, { sites: [], timezone: TZ, name: "" }, "t", NOW);
+  assert.equal(t.range.from, undefined);
+});

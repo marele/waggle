@@ -452,6 +452,15 @@ html.ask-float{overflow:hidden}
 @media (max-width:1279px){.abox .hd .sd{display:none}}
 .abox .hd button[hidden]{display:none}
 /* dock */
+/* Custom… range: a one-month calendar in the range menu; the picked span is a faint band with ink ends */
+.cal{padding:4px 4px 8px;width:260px}.cal .ch{display:flex;align-items:center;justify-content:space-between;height:32px;padding:0 0 4px;color:var(--ink);font-weight:500}
+.cal .cm{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--sec)}.cal .cm svg{width:16px;height:16px}.cal .cm:hover:not(:disabled){background:var(--hover-fill);color:var(--ink)}.cal .cm:disabled{opacity:.3}
+.cal .cw,.cal .cg{display:grid;grid-template-columns:repeat(7,1fr)}.cal .cw span{height:24px;display:grid;place-items:center;color:var(--ter)}
+.cal .cd{height:36px;display:grid;place-items:center;color:var(--ink);border-radius:0}.cal .cd:disabled{color:var(--ter);opacity:.45}
+.cal .cd:not(:disabled):hover{background:var(--hover-fill);border-radius:6px}.cal .cd.in{background:#ffffff0f;border-radius:0}.cal .cd.end{background:var(--ink);color:var(--canvas);border-radius:6px}
+.cal .cd.now:not(.end){text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--ter)}
+.cal .cf{padding:8px 4px 0;color:var(--ter)}.cal button:focus{outline:0}.cal button:focus-visible{outline:1.5px solid var(--sec);outline-offset:-1.5px;border-radius:6px}
+.nmenu .mi .ngo{text-align:left;cursor:pointer}.nmenu .mi .ngo:disabled{color:var(--sec);cursor:default}.nmenu .mi .ngo:not(:disabled):hover{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ter)}
 .dockwrap{position:fixed;left:0;right:0;bottom:calc(24px + env(safe-area-inset-bottom));z-index:30;display:flex;justify-content:center;gap:8px;pointer-events:none}.dockwrap>*{pointer-events:auto}
 .dockfade{position:fixed;left:0;right:0;bottom:0;height:160px;z-index:29;pointer-events:none;background:linear-gradient(180deg,#0a0b0d00 0%,#0a0b0db3 50%,#0a0b0d 100%)}
 .dock{display:flex;align-items:center;gap:2px;padding:4px;height:60px;border-radius:16px;background:var(--dock-glass);-webkit-backdrop-filter:var(--dock-filter);backdrop-filter:var(--dock-filter);box-shadow:var(--float-shadow),#00000059 0 2px 6px}
@@ -520,7 +529,7 @@ html.ask-float{overflow:hidden}
   .vrow{grid-template-columns:72px 16px minmax(0,1fr) auto;height:56px;font-size:16px;line-height:24px;padding:0 16px}.vrow .t,.vrow .c{font-size:16px;line-height:24px}
   .fchip,.addf{height:36px;font-size:16px;line-height:24px}.addf{padding:0 12px}.fchip .xx{padding:0 10px}
   .fmenu .mi{height:44px;font-size:16px;line-height:24px;padding:0 12px}
-  .cwhy{display:none}.nmenu .nsave{height:44px;font-size:16px;line-height:24px;padding:0 16px}.nmenu .nform input,.nmenu .nadd input{height:44px}.nmenu .mi .e,.nmenu .mi .x{width:44px;height:44px;border-radius:8px}.nmenu .mi .e svg,.nmenu .mi .x svg{width:16px;height:16px}.nmenu .nadd input[type=datetime-local]{flex:1}
+  .cwhy{display:none}.nmenu .nsave{height:44px;font-size:16px;line-height:24px;padding:0 16px}.nmenu .nform input,.nmenu .nadd input{height:44px}.nmenu .mi .e,.nmenu .mi .x{width:44px;height:44px;border-radius:8px}.nmenu .mi .e svg,.nmenu .mi .x svg{width:16px;height:16px}.nmenu .nadd input[type=datetime-local]{flex:1}.cal{width:auto}.cal .cd{height:44px;font-size:16px;line-height:24px}.cal .ch{height:44px;font-size:16px;line-height:24px}.cal .cm{width:44px;height:44px}.cal .cf{font-size:16px;line-height:24px}
   .hero h2,.nums b{font-size:20px;line-height:28px}
   .hero{padding:16px}.hero .lab{flex-direction:column;align-items:flex-start;gap:0}
   .tbl .hd .hm{display:none}.tbl .hd .more{margin-left:0}

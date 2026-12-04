@@ -51,7 +51,7 @@
   }
 
   // ── where we are: ?r=…&to=…&site=… (+ demo switches), kept in the address bar ──────────────────
-  const KEEP = ["r", "to", "site", "v", "demo", "slow", "fail", "empty", "fresh", "here", "ask", "search", "fs", "fp", "fr", "fc", "fd", "fk", "fid", "newf", "fdrop", "nofunnels", "noevents"];
+  const KEEP = ["r", "from", "to", "site", "v", "demo", "slow", "fail", "empty", "fresh", "here", "ask", "search", "fs", "fp", "fr", "fc", "fd", "fk", "fid", "newf", "fdrop", "nofunnels", "noevents"];
   const clean = (o) => {
     if (o.demo === "") o.demo = "7"; // "?demo" alone means the demo, never a real read
     if (!["sites", "visits", "funnels", "settings", "usage"].includes(o.v)) delete o.v;
@@ -61,7 +61,9 @@
   };
   let q = clean(Object.fromEntries([...new URLSearchParams(location.search)].filter(([k]) => KEEP.includes(k))));
   const link = (o) => qs(o) || "/"; // an empty query must still leave the site page
-  const qs = (o, extra) => { const p = new URLSearchParams(); for (const k of KEEP) if (o[k] != null && o[k] !== "") p.set(k, o[k]); for (const k in extra || {}) p.set(k, extra[k]); const s = p.toString(); return s ? "?" + s : ""; };
+  const qs = (o, extra) => { const p = new URLSearchParams(); for (const k of KEEP) if (o[k] != null && o[k] !== "" && (k !== "from" || o.r === "span")) p.set(k, o[k]); for (const k in extra || {}) p.set(k, extra[k]); const s = p.toString(); return s ? "?" + s : ""; };
+  const stepLink = (r, dir, base = q) => { const to = dir < 0 ? r.prev : r.next; return to ? link({ ...base, r: r.kind, to, from: r.kind === "span" ? (dir < 0 ? r.prevFrom : r.nextFrom) : "" }) : null; };
+  const spanLink = (a, b, base = q) => (a === b ? link({ ...base, r: "day", to: a, from: "" }) : link({ ...base, r: "span", from: a, to: b }));
   const siteLink = (s) => link({ ...q, fs: "", fp: "", fr: "", fc: "", fd: "", fk: "", site: s, v: "" });
 
   // Site colours: the first eight sites get the palette, the rest share a quiet grey.
@@ -389,15 +391,64 @@
     $("#rbtn .rl").textContent = r.label;
     const ALL = [["Today", "day", 0], ["Yesterday", "day", -1], ["Last 7 days", "7d", 0], ["Last 30 days", "30d", 0], ["Last 90 days", "90d", 0], ["This month", "month", 0], ["Last month", "month", -1]];
     const menuList = menuFull ? ALL : MORE;
-    const items = menuList.map(([name, kind, back]) => { const to = kind === "month" && back ? dayAdd(t.slice(0, 8) + "01", -1) : dayAdd(t, back); const on = r.label === name || (name === "90 days" && r.kind === "90d" && r.includesNow); return `<a class="mi${on ? " on" : ""}" role="menuitemradio" aria-checked="${on}" href="${esc(link({ ...q, r: kind, to: back ? to : "" }))}" data-nav><span class="l">${name}</span></a>`; }).join("");
+    const custom = r.kind === "span";
+    const items = menuList.map(([name, kind, back]) => { const to = kind === "month" && back ? dayAdd(t.slice(0, 8) + "01", -1) : dayAdd(t, back); const on = !custom && (r.label === name || (name === "90 days" && r.kind === "90d" && r.includesNow)); return `<a class="mi${on ? " on" : ""}" role="menuitemradio" aria-checked="${on}" href="${esc(link({ ...q, r: kind, to: back ? to : "" }))}" data-nav><span class="l">${name}</span></a>`; }).join("")
+      + `<button class="mi${custom ? " on" : ""}" type="button" role="menuitemradio" aria-checked="${custom}" data-cal><span class="l">Custom…</span></button>`;
     const chev = (d) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    $("#range").innerHTML = `<a class="btn sq" ${r.prev ? `href="${esc(link({ ...q, r: r.kind, to: r.prev }))}" data-nav` : 'aria-disabled="true"'} aria-label="Earlier" title="Earlier (←)">${chev("M10 3.5 5.5 8l4.5 4.5")}</a>
+    const back = stepLink(r, -1), fwd = stepLink(r, 1);
+    $("#range").innerHTML = `<a class="btn sq" ${back ? `href="${esc(back)}" data-nav` : 'aria-disabled="true"'} aria-label="Earlier" title="Earlier (←)">${chev("M10 3.5 5.5 8l4.5 4.5")}</a>
       <div class="seg" role="group" aria-label="Range">${segs}<button id="rmore" type="button" aria-haspopup="menu" aria-expanded="${menuOpen}"${inMore ? ' aria-pressed="true"' : ""}><span class="rl">${inMore ? esc(r.label) : "More"}</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-      `;
+      <a class="btn sq" ${fwd ? `href="${esc(fwd)}" data-nav` : 'aria-disabled="true"'} aria-label="Later" title="Later (→)">${chev("M6 3.5 10.5 8 6 12.5")}</a>`;
     $("#menu").hidden = !menuOpen;
-    $("#menu").innerHTML = `<div class="ml">${items}</div>${menuFull ? `<div class="rsteps"><a class="btn" ${r.prev ? `href="${esc(link({ ...q, r: r.kind, to: r.prev }))}" data-nav` : 'aria-disabled="true"'}>‹ Earlier</a><a class="btn" ${r.next ? `href="${esc(link({ ...q, r: r.kind, to: r.next }))}" data-nav` : 'aria-disabled="true"'}>Later ›</a></div>` : `<div class="mh">‹ › or arrow keys step back and forward</div>`}`;
-    $("#range").insertAdjacentHTML("beforeend", `<a class="btn sq" ${r.next ? `href="${esc(link({ ...q, r: r.kind, to: r.next }))}" data-nav` : 'aria-disabled="true"'} aria-label="Later" title="Later (→)">${chev("M6 3.5 10.5 8 6 12.5")}</a>`);
+    if (CAL && menuOpen) return; // a calendar being picked in stays as it is through a refresh
+    CAL = null;
+    $("#menu").innerHTML = `<div class="ml">${items}</div>${menuFull ? `<div class="rsteps"><a class="btn" ${back ? `href="${esc(back)}" data-nav` : 'aria-disabled="true"'}>‹ Earlier</a><a class="btn" ${fwd ? `href="${esc(fwd)}" data-nav` : 'aria-disabled="true"'}>Later ›</a></div>` : `<div class="mh">‹ › or arrow keys step back and forward</div>`}`;
   }
+  // Custom…: the range menu swaps its list for a one-month calendar (Monday first). Days before the
+  // 90 Waggle keeps, or after today, are off. Tap the first day, the range follows the pointer, tap the
+  // last day to apply (the same day twice = that one day).
+  let CAL = null; // { mo: "YYYY-MM", a: first day picked, h: day under the pointer }
+  const MONTH = (mo) => new Date(mo + "-15T12:00:00Z").toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  const monthShift = (mo, d) => { const [y, m] = mo.split("-").map(Number); return new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7); };
+  function openCal() {
+    if (!last || !last.range) return;
+    const r = last.range;
+    CAL = { mo: (r.kind === "span" ? r.to : todayOf(last)).slice(0, 7), a: null, h: null, f: ".cd.end:not([disabled]), .cd.now" };
+    drawCal();
+  }
+  function drawCal() {
+    const m = $("#menu"), st = CAL, v = last; if (!st || !v) return;
+    const T = todayOf(v), E0 = dayAdd(T, -89), r = v.range;
+    const first = st.mo + "-01", dow = (dayParse(first).getUTCDay() + 6) % 7, [y, mo] = st.mo.split("-").map(Number), n = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    const lo = st.a && st.h ? (st.a < st.h ? st.a : st.h) : st.a, hi = st.a && st.h ? (st.a < st.h ? st.h : st.a) : st.a;
+    const [s0, e0] = st.a ? [lo, hi] : r.kind === "span" ? [r.from, r.to] : [null, null];
+    let cells = ""; for (let i = 0; i < dow; i++) cells += "<span></span>";
+    for (let i = 1; i <= n; i++) {
+      const d = st.mo + "-" + String(i).padStart(2, "0"), off = d < E0 || d > T, inr = s0 && d >= s0 && d <= e0, end = d === s0 || d === e0;
+      cells += `<button class="cd${inr ? " in" : ""}${end ? " end" : ""}${d === T ? " now" : ""}" type="button" data-d="${d}"${off ? " disabled" : ""} aria-label="${esc(nice(d))}"${end ? ' aria-pressed="true"' : ""}>${i}</button>`;
+    }
+    const canP = st.mo > E0.slice(0, 7), canN = st.mo < T.slice(0, 7);
+    const arrow = (dir, d) => `<button class="cm" type="button" data-m="${dir}" aria-label="${dir < 0 ? "Earlier" : "Later"} month"${(dir < 0 ? canP : canN) ? "" : " disabled"}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
+    m.innerHTML = `<div class="cal"><div class="ch">${arrow(-1, "M10 3.5 5.5 8l4.5 4.5")}<span>${MONTH(st.mo)}</span>${arrow(1, "M6 3.5 10.5 8 6 12.5")}</div><div class="cw">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<span>${x}</span>`).join("")}</div><div class="cg">${cells}</div><div class="cf">${st.a ? `From ${esc(nice(st.a))}, now pick the last day` : "Pick the first day"}</div></div>`;
+    placeMenu();
+    if (st.f) { (m.querySelector(st.f) || m.querySelector(".cd:not([disabled])"))?.focus({ preventScroll: true }); st.f = null; }
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#menu")) return;
+    if (e.target.closest("[data-cal]")) { e.stopImmediatePropagation(); openCal(); return; } // the redraw detaches the target: no other click handler may read it as outside
+    const mb = e.target.closest(".cal .cm"); if (mb && CAL) { e.stopImmediatePropagation(); CAL.mo = monthShift(CAL.mo, +mb.dataset.m); CAL.f = `.cm[data-m="${mb.dataset.m}"]:not([disabled])`; drawCal(); return; }
+    const d = e.target.closest(".cal .cd"); if (!d || d.disabled || !CAL) return;
+    e.stopImmediatePropagation();
+    if (!CAL.a) { CAL.a = d.dataset.d; CAL.h = null; CAL.f = `.cd[data-d="${d.dataset.d}"]`; drawCal(); return; }
+    const a = CAL.a < d.dataset.d ? CAL.a : d.dataset.d, b = CAL.a < d.dataset.d ? d.dataset.d : CAL.a, opener = menuFull ? $("#rbtn") : $("#rmore");
+    CAL = null; go(spanLink(a, b)); opener?.focus({ preventScroll: true });
+  });
+  // The range follows the pointer once the first day is picked.
+  document.addEventListener("pointerover", (e) => {
+    const c = e.target.closest && e.target.closest("#menu .cal .cd:not([disabled])"); if (!c || !CAL || !CAL.a || CAL.h === c.dataset.d) return;
+    CAL.h = c.dataset.d; const lo = CAL.a < CAL.h ? CAL.a : CAL.h, hi = CAL.a < CAL.h ? CAL.h : CAL.a;
+    for (const x of $("#menu").querySelectorAll(".cd")) { const d = x.dataset.d; x.classList.toggle("in", d >= lo && d <= hi); x.classList.toggle("end", d === lo || d === hi); }
+  });
   function greet(v) { const h = +new Date().toLocaleString("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: v.timezone }); return (h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + (v.name ? ", " + v.name : ""); }
 
   // ── Home: the console's layout on Waggle's numbers ────────────────────────────────────────────
@@ -831,7 +882,7 @@
     return {
       h: `Nothing in ${esc(r.kind === "day" ? nice(r.to) : r.label)}`,
       p: `No page views landed in this range. ${before}`,
-      body: `<div class="acts">${r.prev ? `<a class="btn" href="${esc(link({ ...q, r: r.kind, to: r.prev }))}" data-nav>‹ Earlier</a>` : ""}${r.next ? `<a class="btn" href="${esc(link({ ...q, r: r.kind, to: r.next }))}" data-nav>Later ›</a>` : ""}<a class="btn" href="${esc(link({ ...q, r: "day", to: "" }))}" data-nav>Back to today</a></div>`,
+      body: `<div class="acts">${stepLink(r, -1) ? `<a class="btn" href="${esc(stepLink(r, -1))}" data-nav>‹ Earlier</a>` : ""}${stepLink(r, 1) ? `<a class="btn" href="${esc(stepLink(r, 1))}" data-nav>Later ›</a>` : ""}<a class="btn" href="${esc(link({ ...q, r: "day", to: "" }))}" data-nav>Back to today</a></div>`,
     };
   }
   const tested_ = (s) => !!tested[s.site];
@@ -940,7 +991,7 @@
     const list = NOTES?.list || [];
     const pen = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8.2 2.3l1.5 1.5-5.6 5.6-2 .5.5-2z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
     m.innerHTML = `<div class="mh">Notes show as pins on the charts</div><form class="nform"><input name="t" maxlength="80" placeholder="What happened?" autocomplete="off" aria-label="Note" required><div class="nadd"><input name="d" type="datetime-local" value="${nLocal(new Date())}" aria-label="When"><button class="nsave" type="submit">Add note</button></div></form>
-      <div class="ml">${list.length ? list.map((x) => `<div class="mi" data-id="${esc(x.id)}"><span class="l">${esc(x.text)}</span><span class="n">${esc(nice(day(x.t)))}</span><button class="e" type="button" aria-label="Edit note">${pen}</button><button class="x" type="button" aria-label="Delete note">${XSVG}</button></div>`).join("") : `<p class="none">No notes yet.</p>`}</div>`;
+      <div class="ml">${list.length ? list.map((x) => `<div class="mi" data-id="${esc(x.id)}"><button class="l ngo" type="button"${day(x.t) < dayAdd(todayOf(last), -89) || day(x.t) > todayOf(last) ? " disabled" : ""}>${esc(x.text)}</button><span class="n">${esc(nice(day(x.t)))}</span><button class="e" type="button" aria-label="Edit note">${pen}</button><button class="x" type="button" aria-label="Delete note">${XSVG}</button></div>`).join("") : `<p class="none">No notes yet.</p>`}</div>`;
     document.body.append(m); NMENU = m; b.setAttribute("aria-expanded", "true");
     const r = b.getBoundingClientRect(), up = r.bottom + 8 + m.offsetHeight > innerHeight - 8 && r.top - 8 - m.offsetHeight > 8;
     m.style.setProperty("--mo", up ? "bottom left" : "top left");
@@ -969,6 +1020,11 @@
       if (EDIT === n.id) { stopEdit(); f.t.focus(); return; }
       stopEdit(); EDIT = n.id; m.dataset.editing = "1"; row.classList.add("ed");
       f.t.value = n.text; f.d.value = nLocal(new Date(n.t)); sv.textContent = "Save note"; f.t.focus(); f.t.select();
+    };
+    for (const x of m.querySelectorAll(".mi .ngo:not([disabled])")) x.onclick = () => {
+      const n = list.find((y) => y.id === x.closest(".mi").dataset.id); if (!n || !last) return;
+      const d = day(n.t), T = todayOf(last), E0 = dayAdd(T, -89), a = dayAdd(d, -1), z = dayAdd(d, 1);
+      closeNMenu(); go(spanLink(a < E0 ? d : a, z > T ? T : z));
     };
     for (const x of m.querySelectorAll(".mi .x")) x.onclick = async () => {
       if (busy) return; busy = true; x.disabled = true;
@@ -1185,7 +1241,7 @@
     if (["visits", "funnels"].includes(o.v)) return 2;
     const sites = allSites();
     const fallback = sites.length === 1 || sites.includes(o.site) ? 0 : 1;
-    return (KINDS.includes(o.r) && o.r !== "day" ? 7 : 8) + fallback;
+    return (o.r === "span" || (KINDS.includes(o.r) && o.r !== "day") ? 7 : 8) + fallback;
   }
   const nextRoom = (n) => { // when the rolling hour has room for n more reads
     let u = used(); if (u + n <= BUDGET) return Date.now();
@@ -1681,7 +1737,7 @@
     const at = step === 0 ? Math.max(0, it.findIndex((a) => a.getAttribute("aria-checked") === "true")) : (i + step + it.length) % it.length;
     it[at].focus();
   }
-  function closeMenu() { menuOpen = false; const m = $("#menu"); if (m) m.hidden = true; for (const b of [$("#rmore"), $("#rbtn")]) if (b) b.setAttribute("aria-expanded", "false"); }
+  function closeMenu() { menuOpen = false; CAL = null; const m = $("#menu"); if (m) m.hidden = true; for (const b of [$("#rmore"), $("#rbtn")]) if (b) b.setAttribute("aria-expanded", "false"); }
   function placeMenu(btn) { const m = $("#menu"), b = btn || (menuFull ? $("#rbtn") : $("#rmore")); if (!m || !b || m.hidden) return; const r = b.getBoundingClientRect(); m.style.setProperty("--mo", "top right"); m.style.top = r.bottom + 8 + "px"; m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + "px"; }
   document.addEventListener("click", async (e) => {
     const nav = e.target.closest("a[data-nav]");
@@ -1717,7 +1773,7 @@
     if (e.key === "Escape" && menuOpen) { const t = menuFull ? $("#rbtn") : $("#rmore"); closeMenu(); if (t) t.focus(); return; }
     if (menuOpen && e.target.closest && e.target.closest("#menu")) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); menuFocus(e.key === "ArrowDown" ? 1 : -1); }
-      if (e.key === "Tab") closeMenu();
+      if (e.key === "Tab" && !CAL) closeMenu();
       return;
     }
     // Site cards and rows open their page from the keyboard too (Enter or Space).
@@ -1725,8 +1781,8 @@
     if (g && e.target === g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(g.dataset.go); return; }
     if (e.target.closest && e.target.closest("input, textarea")) return;
     if (!last || !last.range || funnel?.draft || q.fdrop || q.v === "settings" || q.v === "usage") return;
-    if (e.key === "ArrowLeft" && last.range.prev) go(qs({ ...q, r: last.range.kind, to: last.range.prev }));
-    if (e.key === "ArrowRight" && last.range.next) go(qs({ ...q, r: last.range.kind, to: last.range.next }));
+    if (e.key === "ArrowLeft" && stepLink(last.range, -1)) go(stepLink(last.range, -1));
+    if (e.key === "ArrowRight" && stepLink(last.range, 1)) go(stepLink(last.range, 1));
   });
 
   addEventListener("online", () => { if (failed === "offline") { failed = false; clearTimeout(timer); load("full"); } });
