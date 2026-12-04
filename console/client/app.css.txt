@@ -164,8 +164,11 @@ td .flag{margin-right:8px}.theme p .flag{margin:0 2px}.big .flag{width:24px;heig
 .row .p{color:var(--ter);text-align:right}
 .row .track{grid-column:1/-1;height:6px;border-radius:var(--r-full);background:var(--track);box-shadow:#00000033 0 .5px 1px inset;margin-top:4px;overflow:hidden}
 .row .track i{display:block;height:6px;border-radius:var(--r-full);background:linear-gradient(180deg,#ffffff17 0,#ffffff00 50%,#00000012 100%),var(--c,var(--sec));box-shadow:#ffffff2e 0 .5px 0 inset,#00000040 0 .5px 0;transform-origin:left;animation:grow .9s var(--out) both}
-.row.click{cursor:pointer}
-.row.click:hover .k{color:var(--hover-ink)}
+.row.click{cursor:pointer;position:relative}
+.row.click::before{content:"";position:absolute;inset:-4px -8px 0;border-radius:var(--r-8);background:var(--hover-fill);opacity:0;transition:opacity .12s;pointer-events:none}
+.row.click:hover::before{opacity:1}.row.click:active::before{opacity:.6}
+.row.click .k,.row.click .n{transition:color .12s}.row.click:hover .k,.row.click:hover .n{color:var(--hover-ink)}
+.row.click .track i{transition:filter .12s}.row.click:hover .track i{filter:brightness(1.15)}
 @keyframes grow{from{transform:scaleX(0)}}
 .empty{color:var(--ter);font-size:12px;line-height:16px;padding:4px 0 16px}
 /* table */
@@ -485,7 +488,7 @@ html.ask-float{overflow:hidden}
   td{padding:12px 16px;max-width:140px;height:52px}
   #latest table{table-layout:fixed}#latest th:first-child,#latest td:first-child{width:116px} /* the row fits the phone; long paths end in … */
   .board{padding:16px 16px 8px}.board .hd{font-size:16px;line-height:24px;padding-bottom:12px}.board .hd span{font-size:16px;line-height:24px}
-  .row{font-size:16px;line-height:24px;padding:10px 0 12px;min-height:44px}.row .k,.row .n,.row .p{font-size:16px;line-height:24px}
+  .row{font-size:16px;line-height:24px;padding:10px 0 12px;min-height:44px}.row.click::before{inset:-2px -8px 0}.row .k,.row .n,.row .p{font-size:16px;line-height:24px}
   #search-board .search-query,#search-board .search-meta{display:block}
   #search-board .search-meta{white-space:normal;overflow-wrap:anywhere}
   #search-board .search-meta::before{content:none}
