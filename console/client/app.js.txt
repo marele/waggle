@@ -253,8 +253,25 @@
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "world"); svg.setAttribute("viewBox", `0 0 ${WORLD.w * 6} ${WORLD.h * 6}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Visits by country");
     const m = new Map((list || []).filter(([k]) => k)); const mx = Math.max(1, ...m.values());
-    svg.innerHTML = Object.entries(countryDots()).map(([cc, points]) => { const n = m.get(cc); return `<g class="${cc === here ? "here" : n ? "lit" : "dot"}"${n ? ` fill="var(--ink)" fill-opacity="${(0.35 + 0.65 * Math.sqrt(n / mx)).toFixed(2)}"` : ""}><title>${n ? esc(`${ctry(cc)}: ${fmt(n)}`) : ""}</title>${points.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.6"/>`).join("")}</g>`; }).join("");
+    svg.innerHTML = Object.entries(countryDots()).map(([cc, points]) => { const n = m.get(cc); return `<g data-cc="${cc}" class="${cc === here ? "here" : n ? "lit" : "dot"}"${n ? ` fill="var(--ink)" fill-opacity="${(0.35 + 0.65 * Math.sqrt(n / mx)).toFixed(2)}"` : ""}><title>${n ? esc(`${ctry(cc)}: ${fmt(n)}`) : ""}</title>${points.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.6"/>`).join("")}</g>`; }).join("");
     slot.replaceWith(svg);
+    if (PINGQ.length) { const l = PINGQ; PINGQ = []; pingMap(l); }
+  }
+  // The map pings where new visits came from: visits that landed since you last looked (once, when a
+  // screen opens) or that a live check just brought in. At most 3, 400 ms apart; the country brightens once.
+  // A plain repaint never pings.
+  let PINGQ = [], PINGED = false;
+  function pingMap(list) {
+    const svg = document.querySelector("svg.world"); if (!svg) { PINGQ = list; return; }
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    [...new Set(list)].filter((c) => c && c !== "XX").slice(0, 3).forEach((cc, i) => setTimeout(() => {
+      const g = svg.querySelector(`g[data-cc="${cc}"]`), pts = countryDots()[cc]; if (!g || !pts || !svg.isConnected) return;
+      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      c.setAttribute("class", "ping"); c.setAttribute("cx", cx.toFixed(1)); c.setAttribute("cy", cy.toFixed(1)); c.setAttribute("r", "10");
+      svg.append(c); g.classList.remove("hit"); void g.getBoundingClientRect(); g.classList.add("hit");
+      setTimeout(() => c.remove(), 1800);
+    }, i * 400));
   }
 
   // ── Last numbers: each screen's last good reply, kept per view + range in this browser ─────────────
@@ -666,6 +683,23 @@
     const gap = `<div class="vgap">More visits landed here than one check reads. <button class="addf" type="button" data-retry>Refresh</button></div>`;
     const row = (x) => `<div class="vrow${NEWROWS.has(rowKey(x)) ? " new" : ""}" data-go="${esc(siteLink(x[1]))}"><span class="t" title="${esc(clock(x[0], tz))}">${ago(x[0])}</span>${mark(x[1])}<span class="pg">${fa("fs", x, esc(x[1]))} <span class="pp">${fa("fp", x, esc(x[2]))}</span></span><span class="c"><span>${fa("fc", x, flag(x[4]) + esc(ctry(x[4])))}</span></span><span class="r">${fa("fr", x, esc(x[3] ? source(x[3]) : "Direct"))}</span><span class="d">${fa("fd", x, esc(cap(x[5] || "unknown")))}${x[6] ? " · " + esc(x[6]) : ""}</span></div>`;
     const fail = `<p class="empty">Couldn’t load this just now.</p>`;
+    // Phones read the feed as sessions: back-to-back page views from one site + country within 30 minutes
+    // fold into one row (mark, site · N pages, flag · country · the pages); today splits into Just now,
+    // Last hour and Earlier today. Desktop keeps one row per page view.
+    const PH = innerWidth <= 640;
+    const ago2 = (t) => { const m = Math.max(0, (Date.now() - Date.parse(t)) / 6e4); return m < 1 ? "now" : m < 60 ? Math.floor(m) + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d"; };
+    const sess = (xs) => { const out = []; for (const x of xs) { const o = out[out.length - 1]; if (o && o.xs[0][1] === x[1] && o.xs[0][4] === x[4] && Date.parse(o.xs[o.xs.length - 1][0]) - Date.parse(x[0]) < 1800e3) o.xs.push(x); else out.push({ xs: [x] }); } return out; };
+    const srow = ({ xs }) => {
+      const x = xs[0], nv = xs.filter((y) => y[7]).length, pages = [...new Set(xs.map((y) => y[2]))];
+      const ct = pages.length > 1 ? pages.length + " pages" : nv > 1 ? nv + " visits" : "";
+      return `<div class="vses${xs.some((y) => NEWROWS.has(rowKey(y))) ? " new" : ""}" data-go="${esc(siteLink(x[1]))}">${mark(x[1])}<div class="tx"><div class="l1"><span class="n">${esc(x[1])}${ct ? ` <span class="ct">· ${ct}</span>` : ""}</span><span class="tm" title="${esc(clock(x[0], tz))}">${ago2(x[0])}</span></div><div class="l2">${fa("fc", x, flag(x[4]) + esc(ctry(x[4])))}<span class="pgs">· ${pages.map((pg) => fa("fp", xs.find((y) => y[2] === pg), esc(pg))).join(" ")}</span></div></div></div>${xs.some((y) => V.gapAfter === rowKey(y)) ? gap : ""}`;
+    };
+    const tg = (x) => { const m = (Date.now() - Date.parse(x[0])) / 6e4; return m < 10 ? "Just now" : m < 60 ? "Last hour" : "Earlier today"; };
+    const phoneGroup = (g) => {
+      if (g.d !== T || !r.includesNow) return `<h4>${esc(dn(g.d))}</h4>${sess(g.xs).map(srow).join("")}`;
+      const out = []; for (const se of sess(g.xs)) { const l = tg(se.xs[0]), o = out[out.length - 1]; if (!o || o.l !== l) out.push({ l, ss: [se] }); else o.ss.push(se); }
+      return out.map((o) => `<h4>${o.l}</h4>${o.ss.map(srow).join("")}`).join("");
+    };
     const empty = V.rows === null ? "Couldn’t load these visits just now." : hasF ? `No visits match these filters ${r.kind === "day" ? (r.includesNow ? "today" : "on " + nice(r.to)) : "in " + esc(rl)}.` : r.includesNow ? "No visits yet. They show here about a minute after they land." : `No visits ${r.kind === "day" ? "on " + nice(r.to) : "in " + esc(rl)}.`;
     return `<div class="bhead"><div><h1>${esc(r.label)}${live && !hasF ? `<span class="livedot" title="Today, newest first"></span>` : ""}</h1><p class="built">${fromFunnel ? "Visits from this funnel selection" : hasF ? "Filtered" : "Every visit"} over ${esc(rl)} · ${V && V.sampled ? "a sample (busy range)" : "exact"}, cookieless · newest first</p></div></div>
     ${fbar()}
@@ -673,7 +707,7 @@
       <div class="st"><div class="nums n0"><div><b>${fmt(tot)}</b><span>visits, ${esc(rl)}</span></div><div><b>${fmt(views)}</b><span>page views</span></div></div>
       <div class="board bare"><div class="hd">Sites<span>visits${hasF ? ", filtered" : ""}</span></div>${by ? rows(sl, { click: (x) => vlink({ ...curF(), fs: joinF([x[2]]) }), max: 6, site: true }, "No visits") : fail}</div></div></section>
     <section class="card feed rv mt"><div class="hd">Visits<span class="fcount">${views != null ? `${fmt(rs.length)} of ${fmt(views)} page views shown` : `${fmt(rs.length)} shown`}</span></div>
-      ${groups.length ? groups.map((g) => `<h4>${esc(dn(g.d))}</h4>${g.xs.map((x) => row(x) + (V.gapAfter === rowKey(x) ? gap : "")).join("")}`).join("") : `<p class="empty fe">${empty}</p>`}
+      ${groups.length ? groups.map((g) => (PH ? phoneGroup(g) : `<h4>${esc(dn(g.d))}</h4>${g.xs.map((x) => row(x) + (V.gapAfter === rowKey(x) ? gap : "")).join("")}`)).join("") : `<p class="empty fe">${empty}</p>`}
       ${V.more || V.err ? `<div class="lmore">${V.err ? `<span class="merr">${esc(V.err)}</span>` : ""}${V.more ? `<button class="addf" id="lmore" type="button">${V.busy ? "Loading…" : V.err ? "Try again" : "Show 50 more"}</button>` : ""}</div>` : ""}</section>`;
   }
   // The filter menu: pick a kind, then a value (values from what's loaded; sites and countries from the totals).
@@ -824,6 +858,7 @@
         // New on screen = new to the totals too; the full read every 10 minutes squares any difference.
         if (V.by) for (const x of fresh) { const e = V.by.find((b) => b[0] === x[1] && b[1] === x[4]); if (e) { e[2] += x[7]; e[3] += 1; } else V.by.push([x[1], x[4], x[7], 1]); }
         render(L); sizes(); NEWROWS = new Set();
+        pingMap(fresh.filter((x) => x[7]).map((x) => x[4]));
       }
     }
     liveNext();
@@ -849,7 +884,7 @@
     render(last); sizes();
   }
   document.addEventListener("click", (e) => {
-    const f = e.target.closest(".vrow [data-f]");
+    const f = e.target.closest(".vrow [data-f], .vses [data-f]");
     if (f) { e.preventDefault(); e.stopPropagation(); go(vlink({ ...curF(), [f.dataset.f]: f.dataset.fv })); return; }
     const x = e.target.closest(".fchip .xx"); if (x) { const k = x.closest(".fchip").dataset.k; go(vlink({ ...curF(), [k]: "" })); return; }
     const cb = e.target.closest(".fchip .b"); if (cb) { openFM(cb.closest(".fchip"), cb.closest(".fchip").dataset.k); return; }
@@ -1141,6 +1176,11 @@
       note.hidden = !note.textContent;
     }
     paintMap(v.visits ? visitCountries(v) : v.boards && v.boards.countries ? v.boards.countries.map((x) => [x.key, x.visits]) : []);
+    if (!PINGED && PREV && PREV.t && v.range && v.range.includesNow) {
+      PINGED = true;
+      const rows = v.visits ? (v.visits.rows || []).map((x) => [x[0], x[4], x[7]]) : (v.latest || []).map((x) => [x.t, x.country, x.visit]);
+      pingMap(rows.filter(([t, , vis]) => vis && Date.parse(t) > PREV.t).map((x) => x[1]));
+    }
     drawEmpty();
   }
 
@@ -1847,7 +1887,15 @@
     if (e.key === "ArrowRight" && stepLink(last.range, 1)) go(stepLink(last.range, 1));
   });
 
-  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeNMenu(); if (menuOpen) closeMenu(); }); // a menu never jumps between card and sheet
+  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeNMenu(); if (menuOpen) closeMenu(); if (last && last.visits && !last.failedOnly) { render(last); sizes(); } }); // a menu never jumps between card and sheet
+  // Icons move once: on mouse hover (entering, not moving inside) or a tap.
+  const icPlay = (e) => {
+    const t = e.target.closest && e.target.closest("a,button"), sv = t && t.querySelector(":scope svg.ic");
+    if (!sv || (e.type === "pointerover" && (e.pointerType !== "mouse" || t.contains(e.relatedTarget)))) return;
+    sv.classList.remove("play"); void sv.getBoundingClientRect(); sv.classList.add("play");
+  };
+  addEventListener("pointerover", icPlay, { passive: true });
+  addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") icPlay(e); }, { passive: true });
   addEventListener("online", () => { if (failed === "offline") { failed = false; clearTimeout(timer); load("full"); } });
   addEventListener("offline", () => { if (!failed) { failed = "offline"; failedAt = Date.now(); paint(); } });
   document.addEventListener("visibilitychange", () => {

@@ -46,7 +46,7 @@ const STATES = [
   ["sites-view-today", "demo=50&v=sites", ".qrow"],
   ["fresh", "demo=7&fresh=1", ".es-map .es-card"],
   ["proven", "demo=1&fresh=2", ".wait"],
-  ["visits", "demo=7&v=visits", ".feed .vrow"],
+  ["visits", "demo=7&v=visits", ".feed .vrow, .feed .vses"],
   // the demo opens on its saved funnels; nofunnels=1 is the same data with none saved yet
   ["funnels", "demo=7&v=funnels&r=30d", ".funnel-hero .ec .bar i"],
   // the empty state: the ghost card with the top path (events), the same card on a site that sends pages only,

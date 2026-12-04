@@ -154,6 +154,9 @@ td .flag{margin-right:8px}.theme p .flag{margin:0 2px}.big .flag{width:24px;heig
 .cwhy{color:var(--ter);min-width:0;overflow:hidden;text-overflow:ellipsis}
 .hap{position:fixed;left:-99px;width:1px;height:1px;overflow:hidden;opacity:0}
 .card .callout{transition:opacity .16s var(--out)}.scrub .callout{opacity:0} /* the peak label steps aside while the chart details show */
+.world .ping{fill:none;stroke:var(--ink);stroke-width:1.5;transform-box:fill-box;transform-origin:center;animation:ping 1.6s var(--out) forwards;pointer-events:none}
+@keyframes ping{from{transform:scale(.3);opacity:.9}to{transform:scale(3);opacity:0}}
+.world g.hit{animation:hit 1.2s var(--out)}@keyframes hit{25%{fill-opacity:1}}
 .callout{max-width:calc(100vw - 48px);overflow:hidden;text-overflow:ellipsis;position:absolute;transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:8px;background:var(--raised);box-shadow:var(--ring-shadow);font-size:12px;line-height:16px;white-space:nowrap;pointer-events:none}
 .callout .sw{width:6px;height:6px;border-radius:50%}
 /* world map */
@@ -322,7 +325,7 @@ td .mk{margin-right:8px}
 .fmenu .msep{flex:none;height:1px;margin:4px 8px;background:var(--line)}
 .fmenu .mi .kk{flex:none;color:var(--ter)}
 .fmenu .none{padding:8px;color:var(--ter)}
-.vrow [data-f]{cursor:pointer;border-radius:4px}
+.vrow [data-f],.vses [data-f]{cursor:pointer;border-radius:4px}
 .vrow [data-f]:hover{color:var(--ink);text-decoration:underline;text-decoration-color:#ffffff40;text-underline-offset:3px}
 /* ask pill beside the dock */
 .askp{position:relative;display:flex;border-radius:16px}
@@ -456,6 +459,22 @@ html{font-variant-numeric:tabular-nums}
 @keyframes livep{from{transform:scale(1);opacity:.6}to{transform:scale(2.6);opacity:0}}
 html.ask-float{overflow:hidden}
 .ask-open .askp{visibility:hidden}
+/* The console's own icons (one set, drawn on a 20 grid): a 1.5 stroke that keeps its weight at every size
+   (--isw), and one small move each, played once on mouse hover or a tap. Never on their own. */
+.ic{overflow:visible;--isw:1.5}.ic .is{fill:none;stroke:currentColor;stroke-width:var(--isw);stroke-linecap:round;stroke-linejoin:round}.ic .if{fill:currentColor}
+.btn .ic{--isw:1.85}.abox .hd .ic{--isw:1.65}.dock .ic,.askd .ic{--isw:1.45}.ip{transform-box:fill-box;transform-origin:center}
+@keyframes ic-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.ic.k-home.play .idoor{transform-origin:left center;animation:ic-open .7s ease .08s}@keyframes ic-open{35%,60%{transform:scaleX(.25)}}
+.ic.k-home.play .iroof{animation:ic-lift .55s cubic-bezier(.3,1.6,.5,1)}@keyframes ic-lift{40%{transform:translateY(-1.4px)}}
+.ic.k-sites.play .ih{animation:ic-pop .42s cubic-bezier(.3,1.6,.5,1) both}.ic.k-sites.play .ih:nth-child(2){animation-delay:.07s}.ic.k-sites.play .ih:nth-child(3){animation-delay:.14s}@keyframes ic-pop{from{transform:scale(.4);opacity:0}}
+.ic.k-visits.play .iline{stroke-dasharray:1;animation:ic-draw .6s cubic-bezier(.4,0,.2,1) both}
+.ic.k-funnels.play .ig{transform-origin:top;animation:ic-sift .55s cubic-bezier(.3,1.5,.5,1)}@keyframes ic-sift{40%{transform:scaleY(.82)}}
+.ic.k-settings.play .in1{animation:ic-slideR .55s cubic-bezier(.3,1.4,.5,1)}.ic.k-settings.play .in2{animation:ic-slideL .55s cubic-bezier(.3,1.4,.5,1)}@keyframes ic-slideR{50%{transform:translateX(4px)}}@keyframes ic-slideL{50%{transform:translateX(-4px)}}
+.ic.k-ask.play .ibig{animation:ic-twinkle .6s cubic-bezier(.3,1.5,.5,1)}.ic.k-ask.play .ismall{animation:ic-twinkle2 .6s cubic-bezier(.3,1.5,.5,1) .12s}@keyframes ic-twinkle{40%{transform:rotate(45deg) scale(.82)}}@keyframes ic-twinkle2{40%{transform:scale(1.5)}}
+.ic.k-refresh.play .ig{animation:ic-spin .7s cubic-bezier(.5,0,.2,1)}@keyframes ic-spin{to{transform:rotate(360deg)}}
+.ic.k-close.play .ig{animation:ic-quarter .45s cubic-bezier(.3,1.4,.5,1)}@keyframes ic-quarter{from{transform:rotate(-90deg) scale(.7)}}
+.ic.k-edit.play .iul{stroke-dasharray:1;animation:ic-draw .45s ease both .1s}.ic.k-edit.play .ipen{animation:ic-write .55s ease}@keyframes ic-write{30%{transform:translate(-2px,1px) rotate(-6deg)}60%{transform:translate(1px,0)}}
+@media (prefers-reduced-motion:reduce){.ic.play *{animation:none!important}}
 .dockwrap,.dockfade{transition:right .42s var(--out)}
 @media (min-width:1280px){.ask-side body{padding-right:432px}.ask-side .dockwrap,.ask-side .dockfade{right:432px}}
 @media (max-width:1279px){.abox .hd .sd{display:none}}
@@ -499,8 +518,8 @@ html.ask-float{overflow:hidden}
 @media (max-width:640px){
   /* Ask header on phones = iOS nav bar: 44 bar, 44×44 round glass buttons, 20 icons, 16 semibold title */
   .abox .hd{height:56px;padding:12px 16px 0;gap:8px}.abox .hd b{font-size:20px;line-height:28px;font-weight:600}
-  .abox .hd button{width:40px;height:40px;border-radius:8px;background:var(--raised);box-shadow:var(--ring-shadow);color:var(--ink)}.abox .hd button:hover{background:var(--active)}.abox .hd svg{width:20px;height:20px} /* the phone header’s button size and look (Today, Refresh) */
-  .askp .askd{gap:2px}.askp .askd svg{width:20px;height:20px}.askp .askd .al{font-size:12px;line-height:16px;font-weight:400}.askd kbd{display:none}.vrow .r,.vrow .d{display:none}
+  .abox .hd button{width:44px;height:44px;border-radius:12px;background:var(--raised);box-shadow:var(--ring-shadow);color:var(--ink)}.abox .hd button:hover{background:var(--active)}.abox .hd svg{width:20px;height:20px} /* the phone header’s button size and look (Today, Refresh) */
+  .askp .askd{gap:2px}.askp .askd svg{width:28px;height:28px}.askp .askd .al{font-size:12px;line-height:16px;font-weight:400}.askd kbd{display:none}.vrow .r,.vrow .d{display:none}
   .abox{inset:0!important;width:auto!important;height:auto!important;border-radius:0;padding-top:env(safe-area-inset-top);padding-bottom:0!important}.abox .fx{position:relative;height:100%;min-width:0}.ask-open .dockwrap,.ask-open .dockfade{display:none}.askscrim{display:none}
   .toast{left:16px;right:16px;top:calc(72px + env(safe-area-inset-top))}
   .wrap{width:calc(100% - 32px)}
@@ -538,6 +557,16 @@ html.ask-float{overflow:hidden}
   .vrow{grid-template-columns:72px 16px minmax(0,1fr) auto;height:56px;font-size:16px;line-height:24px;padding:0 16px}.vrow .t,.vrow .c{font-size:16px;line-height:24px}
   .fchip,.addf{height:36px;font-size:16px;line-height:24px}.addf{padding:0 12px}.fchip .xx{padding:0 10px}
   .fmenu .mi{height:44px;font-size:16px;line-height:24px;padding:0 12px}
+  /* Visits as sessions: one row per back-to-back run from a site + country */
+  .vses{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-top:.5px solid #ffffff0a;cursor:pointer}.feed h4+.vses{border-top:0}.vses:active{background:#ffffff08}
+  .vses>.mk{width:32px;height:32px;border-radius:8px;flex:none}
+  .vses .tx{flex:1;min-width:0}.vses .l1{display:flex;justify-content:space-between;gap:12px;font-size:16px;line-height:24px;color:var(--ink)}.vses .l1 .n{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .vses .tm,.vses .ct{color:var(--ter);flex:none}.vses .l2{display:flex;align-items:center;gap:4px;font-size:16px;line-height:24px;color:var(--ter);white-space:nowrap;overflow:hidden;min-width:0}
+  .vses .l2 .flag{flex:none}.vses .l2 .pgs{min-width:0;overflow:hidden;text-overflow:ellipsis}.vses .l2 [data-f]{display:inline-flex;align-items:center;gap:8px}.vses .pgs [data-f]{display:inline}
+  .vses.new{animation:vin .6s var(--out),flash 2.4s var(--out)}
+  .dock .d svg{width:28px;height:28px}.dock .ic,.askd .ic{--isw:1.2} /* phone dock + Ask: iOS-size icons */
+  .abox .list button{height:44px;padding:0 12px;font-size:16px;line-height:24px}.abox .list button svg{width:16px;height:16px} /* Ask suggestions */
+  .abox .dcard .axis .nr{visibility:hidden} /* 00:00 / Now step aside when the peak label sits near the edge */
   .fmenu .mi .cb{width:20px;height:20px;position:relative}.fmenu .mi .cb svg{width:16px;height:16px}.fmenu .mi .cb::before{content:"";position:absolute;inset:-12px} /* a 44 px tap target for the box */
   .cwhy{display:none}.nmenu .nsave{height:44px;font-size:16px;line-height:24px;padding:0 16px}.nmenu .nform input,.nmenu .nadd input{height:44px}.nmenu .mi .e,.nmenu .mi .x{width:44px;height:44px;border-radius:8px}.nmenu .mi .e svg,.nmenu .mi .x svg{width:16px;height:16px}.nmenu .nadd input[type=datetime-local]{flex:1}.cal{width:auto}.cal .cd{height:44px;font-size:16px;line-height:24px}.cal .ch{height:44px;font-size:16px;line-height:24px}.cal .cm{width:44px;height:44px}.cal .cf{font-size:16px;line-height:24px}
   .hero h2,.nums b{font-size:20px;line-height:28px}
