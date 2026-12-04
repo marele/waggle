@@ -496,6 +496,13 @@ html.ask-float{overflow:hidden}
 .dock .d svg{width:20px;height:20px}
 .dock .d span{font-size:12px;line-height:16px}
 .dock .d:hover{background:#ffffff0a;color:var(--ink)}
+.dock .dmore{display:none}
+.dmenu{position:fixed;z-index:50;min-width:184px;padding:4px;border-radius:var(--r-16);background:var(--glass);-webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);box-shadow:var(--float-shadow);transform-origin:var(--mo,bottom right);animation:menu .16s var(--out) both}
+.dmenu a{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;border-radius:var(--r-12);color:var(--ink);font-size:16px;line-height:24px}
+.dmenu a svg{width:20px;height:20px;color:var(--icon)}
+.dmenu a:active,.dmenu a:hover{background:var(--hover-fill)}
+.dmenu a.on{background:var(--active)}
+.ic.k-more.play .id{animation:ic-hop .4s cubic-bezier(.3,1.6,.5,1)}.ic.k-more.play .id:nth-child(2){animation-delay:.06s}.ic.k-more.play .id:nth-child(3){animation-delay:.12s}@keyframes ic-hop{40%{transform:translateY(-2.5px)}}
 .dock .d.on{color:var(--ink);background:linear-gradient(180deg,#ffffff0f 0,#ffffff00 50%,#00000014 100%),var(--active);box-shadow:#ffffff0f 0 0 0 .5px,#ffffff1f 0 .5px 0 inset,#00000066 0 1px 2px}
 .tip{position:fixed;z-index:40;pointer-events:none;max-width:calc(100vw - 16px);overflow-wrap:anywhere;background:var(--glass);-webkit-backdrop-filter:var(--glass-filter);backdrop-filter:var(--glass-filter);box-shadow:var(--ring-shadow),#00000066 0 8px 24px -4px;border-radius:8px;padding:8px 10px;font-size:12px;line-height:16px;opacity:0;transition:opacity .12s}
 .tip b{display:block;font-weight:500;margin-bottom:4px}
@@ -564,6 +571,7 @@ html.ask-float{overflow:hidden}
   .vses .tm,.vses .ct{color:var(--ter);flex:none}.vses .l2{display:flex;align-items:center;gap:4px;font-size:16px;line-height:24px;color:var(--ter);white-space:nowrap;overflow:hidden;min-width:0}
   .vses .l2 .flag{flex:none}.vses .l2 .pgs{min-width:0;overflow:hidden;text-overflow:ellipsis}.vses .l2 [data-f]{display:inline-flex;align-items:center;gap:8px}.vses .pgs [data-f]{display:inline}
   .vses.new{animation:vin .6s var(--out),flash 2.4s var(--out)}
+  .dock .d[data-v=funnels],.dock .d[data-v=settings]{display:none}.dock .dmore{display:inline-flex}
   .dock .d svg{width:28px;height:28px}.dock .ic,.askd .ic{--isw:1.2} /* phone dock + Ask: iOS-size icons */
   .abox .list button{height:44px;padding:0 12px;font-size:16px;line-height:24px}.abox .list button svg{width:16px;height:16px} /* Ask suggestions */
   .abox .dcard .axis .nr{visibility:hidden} /* 00:00 / Now step aside when the peak label sits near the edge */

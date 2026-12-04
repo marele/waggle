@@ -1255,8 +1255,31 @@
     const nof = Object.fromEntries(LFK.map(([k]) => [k, ""]));
     $("#dfunnels").href = fURL(NOF);
     $("#dhome").href = link({ ...q, ...nof, v: "", site: "" }); $("#dsites").href = link({ ...q, ...nof, v: "sites", site: "" }); $("#dvisits").href = link({ ...q, v: "visits", site: "" }); $("#dsettings").href = link({ ...q, ...nof, v: "settings", site: "" });
-    for (const d of document.querySelectorAll(".dock .d")) d.classList.toggle("on", d.dataset.v === view);
+    for (const d of document.querySelectorAll(".dock .d")) d.classList.toggle("on", d.dataset.v === view || (d.dataset.v === "more" && (view === "funnels" || view === "settings")));
+    DVIEW = view; closeDMenu();
   }
+  // Phone dock: five items including Ask (the iOS rule), so Funnels and Settings live under More,
+  // in a menu that grows up out of the button.
+  let DMENU = null, DVIEW = "";
+  function closeDMenu(focus) { if (!DMENU) return; DMENU.remove(); DMENU = null; $("#dmore").setAttribute("aria-expanded", "false"); if (focus) $("#dmore").focus(); }
+  $("#dmore").addEventListener("click", (e) => {
+    e.stopPropagation(); if (DMENU) { closeDMenu(); return; }
+    const b = $("#dmore"), r = b.getBoundingClientRect(), m = document.createElement("div");
+    m.className = "dmenu"; m.setAttribute("role", "menu");
+    m.innerHTML = [...document.querySelectorAll("#dock .d[data-v=funnels], #dock .d[data-v=settings]")].map((a) => `<a role="menuitem" href="${esc(a.getAttribute("href"))}" data-nav${a.dataset.v === DVIEW ? ' class="on" aria-current="page"' : ""}>${a.querySelector("svg").outerHTML}<span>${esc(a.textContent.trim())}</span></a>`).join("");
+    document.body.append(m);
+    const w = m.offsetWidth, left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+    m.style.left = left + "px"; m.style.bottom = innerHeight - r.top + 8 + "px"; m.style.setProperty("--mo", `${r.left + r.width / 2 - left}px 100%`);
+    for (const a of m.querySelectorAll("a")) a.addEventListener("click", () => closeDMenu());
+    DMENU = m; b.setAttribute("aria-expanded", "true");
+    if (!e.detail) m.querySelector("a").focus({ preventScroll: true }); // keyboard opens focus the first item; taps don't
+  });
+  addEventListener("pointerdown", (e) => { if (DMENU && !e.target.closest(".dmenu,#dmore")) closeDMenu(); }, true);
+  addEventListener("keydown", (e) => {
+    if (!DMENU) return;
+    if (e.key === "Escape") { e.stopPropagation(); closeDMenu(true); return; }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const it = [...DMENU.querySelectorAll("a")], i = it.indexOf(document.activeElement); it[(i + (e.key === "ArrowDown" ? 1 : it.length - 1)) % it.length].focus(); }
+  }, true);
 
   function sizes(root = document, charts = true) {
     for (const el of root.querySelectorAll("[data-go]:not([tabindex])")) { el.tabIndex = 0; el.setAttribute("role", "link"); }
@@ -1897,7 +1920,7 @@
     if (e.key === "ArrowRight" && stepLink(last.range, 1)) go(stepLink(last.range, 1));
   });
 
-  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeNMenu(); if (menuOpen) closeMenu(); if (last && last.visits && !last.failedOnly) { render(last); sizes(); } }); // a menu never jumps between card and sheet
+  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeDMenu(); closeNMenu(); if (menuOpen) closeMenu(); if (last && last.visits && !last.failedOnly) { render(last); sizes(); } }); // a menu never jumps between card and sheet
   // Icons move once: on mouse hover (entering, not moving inside) or a tap.
   const icPlay = (e) => {
     const t = e.target.closest && e.target.closest("a,button"), sv = t && t.querySelector(":scope svg.ic");
