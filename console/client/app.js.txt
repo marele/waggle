@@ -573,8 +573,8 @@
       // Phones: Visits-style rows (32 mark, site · N pages / N visits + short time; flag · country · pages · source).
       const list = foldVisits(L.slice(0, max), (x) => [x.t, x.site, x.country]).map(({ xs }) => {
         const x = xs[0], nv = xs.filter((y) => y.visit).length, pages = [...new Set(xs.map((y) => y.path))];
-        const e = [...xs].reverse().find((y) => y.visit && (y.utm || y.ref)), src = e ? (e.utm ? e.utm + " (utm)" : refHost(e.ref)) : "";
-        return `<div class="vses"${multi ? ` data-go="${esc(siteLink(x.site))}"` : ""}>${mark(x.site)}<div class="tx"><div class="l1"><span class="n">${esc(x.site)}${pages.length > 1 ? ` <span class="ct">· ${pages.length} pages</span>` : nv > 1 ? ` <span class="ct">· ${nv} visits</span>` : ""}</span><span class="tm" title="${esc(nice(new Date(x.t).toLocaleDateString("en-CA", { timeZone: tz })) + " " + clock(x.t, tz))}">${agoS(x.t)}</span></div><div class="l2">${flag(x.country)}${esc(ctry(x.country))}<span class="pgs">· ${pages.map(esc).join(" ")}${src ? " · " + esc(src) : ""}</span></div></div></div>`;
+        const ss = [...new Set(xs.filter((y) => y.visit && (y.utm || y.ref)).map((y) => (y.utm ? y.utm + " (utm)" : refHost(y.ref))))], src = ss.length === 1 ? ss[0] : ""; // one source only when the folded visits agree
+        return `<div class="vses"${multi ? ` data-go="${esc(siteLink(x.site))}"` : ""}>${mark(x.site)}<div class="tx"><div class="l1"><span class="n">${esc(x.site)}${pages.length > 1 ? ` <span class="ct">· ${pages.length} pages</span>` : nv > 1 ? ` <span class="ct">· ${nv} visits</span>` : ""}</span><span class="tm" title="${esc(nice(new Date(x.t).toLocaleDateString("en-CA", { timeZone: tz })) + " " + clock(x.t, tz))}">${agoS(x.t)}</span></div><div class="l2">${flag(x.country)}${esc(ctry(x.country))}<span class="pgs" title="${esc(pages.join(" "))}">· ${pages.map(esc).join(" ")}${src ? " · " + esc(src) : ""}</span></div></div></div>`;
       }).join("");
       return `<section class="card tbl rv mt" id="latest">${hd}</div><div class="feed lrows">${v.latest === null ? `<p class="empty fe">Couldn’t load this just now.</p>` : list || `<p class="empty fe">No visits yet today</p>`}</div></section>`;
     }
@@ -1935,7 +1935,7 @@
     if (e.key === "ArrowRight" && stepLink(last.range, 1)) go(stepLink(last.range, 1));
   });
 
-  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeDMenu(); closeNMenu(); if (menuOpen) closeMenu(); if (last && (last.visits || last.latest) && !last.failedOnly) { render(last); sizes(); } }); // a menu never jumps between card and sheet
+  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeDMenu(); closeNMenu(); if (menuOpen) closeMenu(); if (last && (last.visits || document.getElementById("latest")) && (!last.failedOnly || document.getElementById("latest"))) { render(last); sizes(); } }); // a menu never jumps between card and sheet
   // Icons move once: on mouse hover (entering, not moving inside) or a tap.
   const icPlay = (e) => {
     const t = e.target.closest && e.target.closest("a,button"), sv = t && t.querySelector(":scope svg.ic");
