@@ -1,0 +1,39 @@
+{
+  "name": "waggle",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Open-source, cookieless web analytics for Cloudflare Workers and any site, inside your own Cloudflare account.",
+  "keywords": [
+    "analytics",
+    "web-analytics",
+    "cloudflare-workers",
+    "cloudflare",
+    "privacy",
+    "cookieless",
+    "analytics-engine",
+    "self-hosted"
+  ],
+  "license": "MIT",
+  "author": "Max Marele (https://maxmarele.com)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "deploy": "node scripts/setup.mjs --deploy-only",
+    "update": "node scripts/setup.mjs --update",
+    "uninstall": "node scripts/setup.mjs --uninstall",
+    "verify": "node scripts/verify.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "preview": "node scripts/preview.mjs",
+    "shots": "node scripts/shots.mjs",
+    "sqlcheck": "node scripts/sqlcheck.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
+  }
+}

@@ -1,0 +1,1673 @@
+// Waggle console page. One request per screen (/api/view), at most 60 reads an hour. No inline script, no third parties.
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const app = $("#view");
+  const api = (path, { signal, redirect = "manual", cache = "no-store", body } = {}) => fetch(path, {
+    credentials: "same-origin", redirect, cache, signal,
+    ...(body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const nf = new Intl.NumberFormat("en");
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const fmt = (n) => (n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n)));
+  const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const opened = Date.now();
+  let PLAYED = false, PLAYING = false;
+  let last = null, timer = 0, busy = false, failed = false, pending = false, menuOpen = false, lastHere = null;
+  let failedAt = 0, navigating = false, menuFull = false; // menuFull: opened from the phone's range button // when the last read failed; whether the current load moves to another screen
+  const tested = {}; // site → time the test button was pressed
+
+  function ago(iso) {
+    if (!iso) return "";
+    const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    return `${Math.floor(s / 86400)} d ago`;
+  }
+  const clock = (iso, tz) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(iso));
+  const nice = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  const hh = (h) => String(h).padStart(2, "0") + ":00";
+  const W = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const dayParse = (d) => { const [y, m, dd] = d.split("-").map(Number); return new Date(Date.UTC(y, m - 1, dd)); };
+  const dayAdd = (d, n) => new Date(dayParse(d).getTime() + n * 864e5).toISOString().slice(0, 10);
+  const lparts = (iso, tz) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(iso)).map((x) => [x.type, x.value])); return [+p.hour % 24, +p.minute]; };
+
+  function marksFor(releases, sites, days, hourly, tz) {
+    const format = new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+    const buckets = new Map(), wanted = new Set(sites);
+    for (const mark of releases) {
+      const hosts = mark.sites.filter((site) => wanted.has(site));
+      const at = new Date(mark.at);
+      if (!hosts.length || !Number.isFinite(+at)) continue;
+      const { year, month, day, hour } = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]));
+      const date = `${year}-${month}-${day}`, index = days.indexOf(date);
+      if (index < 0) continue;
+      const bucket = hourly ? +hour : index;
+      if (!buckets.has(bucket)) buckets.set(bucket, []);
+      buckets.get(bucket).push({ ...mark, sites: hosts });
+    }
+    return buckets;
+  }
+
+  // ── where we are: ?r=…&to=…&site=… (+ demo switches), kept in the address bar ──────────────────
+  const KEEP = ["r", "to", "site", "v", "demo", "slow", "fail", "empty", "fresh", "here", "ask", "search", "fs", "fp", "fr", "fc", "fd", "fk", "fid", "newf", "fdrop", "nofunnels", "noevents"];
+  const clean = (o) => {
+    if (o.demo === "") o.demo = "7"; // "?demo" alone means the demo, never a real read
+    if (!["sites", "visits", "funnels", "settings", "usage"].includes(o.v)) delete o.v;
+    if (o.v !== "visits") delete o.fdrop;
+    else if (o.site) { o.fs = o.fs || o.site; delete o.site; }
+    return o;
+  };
+  let q = clean(Object.fromEntries([...new URLSearchParams(location.search)].filter(([k]) => KEEP.includes(k))));
+  const link = (o) => qs(o) || "/"; // an empty query must still leave the site page
+  const qs = (o, extra) => { const p = new URLSearchParams(); for (const k of KEEP) if (o[k] != null && o[k] !== "") p.set(k, o[k]); for (const k in extra || {}) p.set(k, extra[k]); const s = p.toString(); return s ? "?" + s : ""; };
+  const siteLink = (s) => link({ ...q, fs: "", fp: "", fr: "", fc: "", fd: "", fk: "", site: s, v: "" });
+
+  // Site colours: the first eight sites get the palette, the rest share a quiet grey.
+  const allSites = () => (last && last.all) || (typeof SET !== "undefined" && SET ? SET.settings.sites : []);
+  const color = (s) => { const i = allSites().indexOf(s); return i >= 0 && i < 8 ? `var(--s${i + 1})` : "var(--sec)"; };
+  const NOLOGO = new Set(); // sites whose icon failed this session: straight to the square
+  const square = (s, cls) => `<i class="mk ${cls}" data-c="${esc(color(s))}"></i>`;
+  const mark = (s, cls = "") => (q.demo == null && allSites().includes(s) && !NOLOGO.has(s)
+    ? `<img class="mk ${cls}" src="/logo/${encodeURIComponent(s)}" alt="" data-site="${esc(s)}" data-c="${esc(color(s))}">` : square(s, cls));
+  document.addEventListener("error", (e) => { // an icon that doesn't load becomes the square
+    const im = e.target; if (!(im instanceof HTMLImageElement) || !im.matches("img.mk")) return;
+    NOLOGO.add(im.dataset.site); const i = document.createElement("i"); i.className = im.className; i.style.setProperty("--c", im.dataset.c); im.replaceWith(i);
+  }, true);
+  const flag = (c) => (c && /^[A-Za-z]{2}$/.test(c) && c !== "XX" ? `<img class="flag" src="/flag/${c.toLowerCase()}.svg" alt="" width="16" height="12" loading="lazy">` : `<i class="flag"></i>`);
+  const regions = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch { return null; } })();
+  const ctry = (c) => { if (!c || c === "XX" || c === "T1") return "Unknown"; try { return (regions && regions.of(c)) || c; } catch { return c; } };
+  const source = (k) => (!k ? "Direct / unknown" : k.startsWith("utm:") ? `${k.slice(4)} (utm)` : k.replace(/^www\./, ""));
+  function snippet(v) { return `<script defer referrerpolicy="no-referrer" src="${v.collector || "https://YOUR-COLLECTOR"}/w.js"></script>`; }
+  const pct = (a, b) => (b > 0 && a != null ? Math.round(((a - b) / b) * 100) : null);
+
+  // ── small pieces (the console's own) ─────────────────────────────────────────────────────────
+  function spark(vals, c, h = 32, bars = false) {
+    const w = 240, mx = Math.max(1, ...vals), n = vals.length;
+    if (bars) {
+      const bw = (w / n) * 0.62, lastI = vals.reduce((b, v, i) => (v > 0 ? i : b), -1);
+      return `<svg class="viz" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${vals.map((v, i) => { const bh = v ? Math.max(2, (v / mx) * h) : 1; return `<rect class="data" x="${((i + 0.19) * w) / n}" y="${h - bh}" width="${bw}" height="${bh}" rx="1" fill="${v ? (i === lastI ? c : "var(--sec)") : "#ffffff14"}" opacity="${v && i !== lastI ? 0.5 : 1}"/><rect x="${((i + 0.19) * w) / n}" y="${h - bh}" width="${bw}" height="${bh}" rx="1" fill="url(#bdepth)"/>`; }).join("")}</svg>`;
+    }
+    const X = (i) => (n > 1 ? (i / (n - 1)) * w : w / 2), Y = (v) => h - 2 - (v / mx) * (h - 4);
+    const p = vals.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+    return `<svg class="viz" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline class="data" points="${p}" fill="none" stroke="${c}" stroke-width="1.5"/></svg>`;
+  }
+  function rows(list, { c, click, max = 6, lab = (k) => esc(k), num = fmt, pre, site, whole } = {}, empty = "Nothing in this range yet") {
+    if (!list || !list.length) return `<p class="empty">${empty}</p>`;
+    const tot = whole != null ? whole : list.reduce((a, x) => a + x[1], 0), mx = list[0][1] || 1; // share of the whole range
+    return list.slice(0, max).map((x) => `<div class="row${click ? " click" : ""}"${click ? ` data-go="${esc(click(x))}"` : ""}><div class="k">${site && x[2] ? mark(x[2], "sm") : ""}${pre ? pre(x[0], x) : ""}<span>${lab(x[0], x)}</span></div><div class="n">${num(x[1])}</div><div class="p">${tot ? Math.round((x[1] / tot) * 100) + "%" : ""}</div><div class="track"><i data-w="${((x[1] / mx) * 100).toFixed(1)}" data-c="${esc(c || (x[2] ? color(x[2]) : "var(--sec)"))}"></i></div></div>`).join("");
+  }
+  const board = (title, sub, body, id) => `<div class="card board rv"${id ? ` id="${id}"` : ""}><div class="hd">${title}<span>${sub}</span></div>${body}</div>`;
+  // approx: either period was sampled, so the change is between estimates (shown with ~)
+  const deltaPill = (d, why, approx) => (d == null ? "" : `<span class="dl ${d >= 0 ? "up" : "down"}" title="${esc(why + (approx ? " · estimated: Cloudflare sampled part of it" : ""))}">${d >= 0 ? "↑" : "↓"} ${approx ? "~" : ""}${Math.abs(d)}%</span>`);
+  // People are an estimate when the range was sampled or some views had no people hash (peopleEst);
+  // older responses only carry `sampled`.
+  const pEst = (v) => (v.peopleEst != null ? v.peopleEst : v.sampled);
+  const pEstWhy = (v) => (v.sampled ? "About: a sampled range" : "About: some views have no people count");
+  const kpi = (l, big, note, viz = "", dl = "") => `<div class="card kpi rv"><div class="lab">${l}</div><div class="bigrow"><div class="big">${big}</div>${dl}</div><div class="note">${note}</div>${viz}</div>`;
+
+  // ── the hero chart: smooth area, dashed comparison, the running point dashed, callout on the peak ─
+  let heroArgs = null;
+  function tip(h, e) { const t = $("#tip"); t.innerHTML = h; t.style.opacity = 1; const w = t.offsetWidth; t.style.left = Math.max(8, Math.min(innerWidth - w - 8, e.clientX + 16)) + "px"; t.style.top = e.clientY + 16 + "px"; }
+  function untip() { $("#tip").style.opacity = 0; }
+  function hero(el, vals, prev, labels, c, tipFn, o = {}) {
+    heroArgs = [el.id, vals, prev, labels, c, tipFn, o];
+    const Wd = Math.max(320, Math.round(el.clientWidth) || 800), H = Wd < 600 ? 240 : 320, pl = 0, pr = 40, pt = 72, pb = 28, iw = Wd - pl - pr, ih = H - pt - pb, n = vals.length;
+    const mx = Math.max(4, ...vals, ...(prev || []));
+    const stp = (() => { const p = Math.pow(10, Math.floor(Math.log10(mx))); for (const m of [0.2, 0.5, 1, 2, 5]) if (mx / (m * p) <= 4) return Math.max(1, m * p); return 10 * p; })(); // at most 4 steps, on 1/2/5 values
+    const top = Math.ceil(mx / stp) * stp;
+    const X = (i) => pl + (n > 1 ? (i / (n - 1)) * iw : iw / 2), Y = (v) => pt + ih - (v / top) * ih;
+    const curve = (pts) => { if (pts.length < 2) return ""; let d = `M${pts[0][0]},${pts[0][1]}`; for (let i = 1; i < pts.length; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], m = (x0 + x1) / 2; d += ` C${m},${y0} ${m},${y1} ${x1},${y1}`; } return d; };
+    const upto = o.upto != null ? o.upto : n - 1;
+    const pts = vals.slice(0, upto + 1).map((v, i) => [X(i), Y(v)]);
+    let g = `<defs><linearGradient id="hfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#f9f4eb" stop-opacity=".10"/><stop offset="1" stop-color="#f9f4eb" stop-opacity="0"/></linearGradient></defs>`;
+    for (let v = 0; v <= top + 1e-9; v += stp) g += `<line x1="${pl}" x2="${pl + iw}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-width=".5" stroke-dasharray="2 3"/><text x="${Wd - 4}" y="${Y(v) + 4}" text-anchor="end" fill="var(--ter)" font-size="12">${esc(o.axis ? o.axis(v) : fmt(v))}</text>`;
+    if (o.now != null && o.now < n) { const x = X(Math.min(o.now, n - 1)); g += `<line x1="${x}" x2="${x}" y1="${pt}" y2="${Y(0)}" stroke="#ffffff29" stroke-dasharray="2 3"/><text x="${x + 6}" y="${Y(0) - 8}" fill="var(--ter)" font-size="12">Now</text>`; }
+    const ticks = Wd < 600 ? [0, Math.floor((n - 1) / 2), n - 1] : [0, Math.round((n - 1) / 4), Math.round((n - 1) / 2), Math.round(((n - 1) * 3) / 4), n - 1];
+    for (const i of new Set(ticks)) g += `<text x="${X(i)}" y="${H - 4}" text-anchor="${i === 0 ? "start" : i === n - 1 ? "end" : "middle"}" fill="var(--ter)" font-size="12">${esc(labels[i])}</text>`;
+    if (prev && prev.some((v) => v)) g += `<path class="data" d="${curve(prev.map((v, i) => [X(i), Y(v)]))}" fill="none" stroke="var(--icon)" stroke-width="1" stroke-dasharray="3 4"/>`;
+    if (pts.length > 1) {
+      const area = (p) => `${curve(p)} L${p[p.length - 1][0]},${Y(0)} L${p[0][0]},${Y(0)} Z`;
+      const part = o.partial !== false, solid = pts.length > 2;
+      g += `<path class="data" d="${area(pts)}" fill="url(#hfill)"/>`;
+      if (!part || solid) g += `<path class="data" d="${curve(part ? pts.slice(0, -1) : pts)}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-linecap="round"/>`;
+      if (part) g += `<path class="data" d="${curve(pts.slice(-2))}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"><title>Still counting</title></path>`;
+      const lp = pts[pts.length - 1];
+      g += `<circle class="data" cx="${lp[0]}" cy="${lp[1]}" r="3" fill="var(--strong)"/>`;
+    }
+    g += `<line id="hx" y1="${pt}" y2="${pt + ih}" stroke="#ffffff29" visibility="hidden"/><rect x="${pl}" y="0" width="${iw}" height="${H}" fill="transparent" id="hhit"/>`;
+    el.setAttribute("viewBox", `0 0 ${Wd} ${H}`); el.setAttribute("height", H); el.innerHTML = g;
+    const host = el.parentElement; host.querySelectorAll(".callout").forEach((x) => x.remove());
+    const pk = vals.slice(0, upto + 1).reduce((b, v, i) => (v > vals[b] ? i : b), 0);
+    if (vals[pk] > 0) {
+      const r = el.getBoundingClientRect(), hr = host.getBoundingClientRect(), sx = r.width / Wd, sy = r.height / H;
+      el.insertAdjacentHTML("beforeend", `<line x1="${X(pk)}" x2="${X(pk)}" y1="${pt - 28}" y2="${Y(vals[pk]) - 6}" stroke="#ffffff59" stroke-width=".5"/>`);
+      const co = document.createElement("div"); co.className = "callout"; co.innerHTML = c(pk); host.append(co);
+      const cw = co.offsetWidth; co.style.left = r.left - hr.left + Math.max(cw / 2, Math.min(r.width - cw / 2, X(pk) * sx)) + "px"; co.style.top = r.top - hr.top + (pt - 28) * sy + "px";
+    }
+    const hit = el.querySelector("#hhit"), hx = el.querySelector("#hx");
+    const details = new Map();
+    const pinLabels = [];
+    for (const [i, marks] of o.pins || []) {
+      const x = X(i), y = pt - 8, ink = color(marks[0].sites[0]);
+      const describe = (m) => `${m.type === "pages" ? "Pages" : "Worker"} deploy · ${clock(m.at, o.tz)}`;
+      const summary = `${labels[i]}. ${plural(marks.length, "deploy", "deploys")}. ${marks.slice(0, 5).map((m) => describe(m) + " on " + m.sites.join(", ")).join(". ")}`;
+      details.set(i, marks.slice(0, 5).map((m) => `<div><span>${esc(m.sites.join(", "))}</span><span>${esc(describe(m))}</span></div>`).join("") +
+        (marks.length > 5 ? `<div><span>${marks.length - 5} more</span></div>` : ""));
+      el.insertAdjacentHTML("beforeend", `<g class="pin" tabindex="0" role="img" aria-label="${esc(summary)}"><line x1="${x}" x2="${x}" y1="${y}" y2="${Y(0)}" stroke="${ink}" stroke-opacity=".28" stroke-dasharray="1 3" pointer-events="none"/><circle cx="${x}" cy="${y}" r="8" fill="transparent"/><circle cx="${x}" cy="${y}" r="3" fill="var(--canvas)" stroke="${ink}" stroke-width="1.5"/></g>`);
+      const pin = el.lastElementChild;
+      const show = () => { const r = pin.firstElementChild.nextElementSibling.getBoundingClientRect(); tip(tipFn(i) + details.get(i), { clientX: r.right, clientY: r.top }); };
+      pin.onfocus = pin.onpointerenter = pin.onclick = show;
+      pin.onblur = pin.onpointerleave = untip;
+      if (o.pinLabels && marks.length) {
+        const title = marks.length > 1 ? plural(marks.length, "deploy", "deploys") : marks[0].type === "pages" ? "Pages deploy" : "Worker deploy";
+        const width = title.length * 7;
+        const left = Math.max(0, Math.min(iw - width, x + 6));
+        let level = 0;
+        while (pinLabels[level]?.some(([a, b]) => left < b && left + width > a)) level++;
+        if (level < 3) {
+          (pinLabels[level] ||= []).push([left, left + width + 8]);
+          el.insertAdjacentHTML("beforeend", `<text x="${left}" y="${18 + 16 * level}" fill="var(--ter)" font-size="12">${esc(title)}</text>`);
+        }
+      }
+    }
+    hit.onmousemove = (e) => { const r = el.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * Wd, i = Math.max(0, Math.min(n - 1, Math.round(((x - pl) / iw) * (n - 1)))); hx.setAttribute("x1", X(i)); hx.setAttribute("x2", X(i)); hx.setAttribute("visibility", "visible"); tip(tipFn(i) + (details.get(i) || ""), e); };
+    hit.onmouseleave = () => { hx.setAttribute("visibility", "hidden"); untip(); };
+  }
+  addEventListener("resize", () => { if (heroArgs) { const el = document.getElementById(heroArgs[0]); if (el) hero(el, ...heroArgs.slice(1)); } });
+
+  // ── the dot map (country dots light up by visits) ──────────────────────────────────────────────
+  let WORLD = null, worldLoading = null, CDOTS = null;
+  function countryDots() { if (CDOTS) return CDOTS; CDOTS = {}; const P = 6; for (const [c, r, i] of WORLD.dots) { const cc = i >= 0 ? WORLD.cc[i] || "" : ""; if (!cc) continue; (CDOTS[cc] = CDOTS[cc] || []).push([c * P + P / 2, r * P + P / 2]); } return CDOTS; }
+  function paintMap(list, id = "worldmap-slot", here = "") {
+    const slot = document.getElementById(id);
+    if (!slot) return;
+    if (!WORLD) {
+      if (!worldLoading) worldLoading = fetch("/world.json").then((r) => r.json()).then((w) => { WORLD = w; worldLoading = null; if (last) drawCharts(last); }).catch(() => { worldLoading = null; });
+      return;
+    }
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "world"); svg.setAttribute("viewBox", `0 0 ${WORLD.w * 6} ${WORLD.h * 6}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Visits by country");
+    const m = new Map((list || []).filter(([k]) => k)); const mx = Math.max(1, ...m.values());
+    svg.innerHTML = Object.entries(countryDots()).map(([cc, points]) => { const n = m.get(cc); return `<g class="${cc === here ? "here" : n ? "lit" : "dot"}"${n ? ` fill="var(--ink)" fill-opacity="${(0.35 + 0.65 * Math.sqrt(n / mx)).toFixed(2)}"` : ""}><title>${n ? esc(`${ctry(cc)}: ${fmt(n)}`) : ""}</title>${points.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.6"/>`).join("")}</g>`; }).join("");
+    slot.replaceWith(svg);
+  }
+
+  // ── Last numbers: each screen's last good reply, kept per view + range in this browser ─────────────
+  // When a read fails or the hourly limit is reached, the screen keeps showing the last numbers it had
+  // for that same view and range (a reload included), with the time they're from; dashes only when this
+  // browser never read that screen. Never another screen's or another day's numbers: a reply's `key`
+  // (range, day, site, start) must match, or, with no reply to compare (limit, network), a running
+  // range must still be on the same day.
+  const LASTKEY = "waggle-last" + (q.demo != null ? "-demo" : ""), LASTMAX = 6;
+  const snapKey = (o) => dk({ ...o, fail: "", slow: "" }); // the demo's failure switches don't change the view
+  const lastAll = () => { try { const x = JSON.parse(localStorage.getItem(LASTKEY) || "{}"); return x && typeof x === "object" && !Array.isArray(x) ? x : {}; } catch { return {}; } };
+  const sameDay = (v) => { try { const f = new Intl.DateTimeFormat("en-CA", { timeZone: v.timezone }); return f.format(new Date(v.at)) === f.format(new Date()); } catch { return false; } };
+  const lastGood = {
+    get(o, key) {
+      const e = lastAll()[snapKey(o)], v = e && e.v;
+      if (!v || !v.range || !v.at || v.total == null) return null;
+      return (key ? v.key === key : !v.range.includesNow || sameDay(v)) ? v : null;
+    },
+    set(o, v) {
+      if (!v || v.total == null || v.visits || v.light) return;
+      const all = lastAll(); all[snapKey(o)] = { t: Date.now(), v };
+      const keys = Object.keys(all).sort((a, b) => (all[b].t || 0) - (all[a].t || 0));
+      for (let n = Math.min(keys.length, LASTMAX); n > 0; n--) { // a full storage drops the oldest screens first
+        try { localStorage.setItem(LASTKEY, JSON.stringify(Object.fromEntries(keys.slice(0, n).map((k) => [k, all[k]])))); return; } catch {}
+      }
+    },
+  };
+
+  // Toasts: the one light surface (DESIGN.md). One at a time; they leave on their own, on close or on click.
+  const TICO = { clock: `<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v3.25l2 1.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    ok: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    err: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.5v4.5M8 11.5v.01" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
+    x: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>' };
+  function showToast(icon, title, sub, ms = 6000) {
+    document.querySelectorAll(".toast").forEach((t) => t.remove());
+    const t = document.createElement("div");
+    t.className = "toast"; t.setAttribute("role", "status");
+    // Never cover a banner's own button: start just below the last visible banner.
+    const bn = [...document.querySelectorAll(".banner")].filter((b) => b.offsetParent).pop();
+    if (bn) t.style.top = Math.round(bn.getBoundingClientRect().bottom + 8) + "px";
+    t.innerHTML = `<span class="ti${icon === "ok" || icon === "err" ? " " + icon : ""}">${TICO[icon]}</span><div class="tx"><b>${esc(title)}</b><span>${esc(sub)}</span></div><button class="tc" type="button" aria-label="Dismiss"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5m0-5-5 5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg></button>`;
+    const bye = () => { t.classList.remove("in"); t.classList.add("out"); setTimeout(() => t.remove(), 240); };
+    t.addEventListener("click", bye);
+    document.body.append(t);
+    requestAnimationFrame(() => requestAnimationFrame(() => t.classList.add("in")));
+    let tm = setTimeout(bye, ms);
+    const focused = () => t.contains(document.activeElement);
+    const hold = () => { clearTimeout(tm); if (!focused()) tm = setTimeout(bye, 10000); }, go = () => { clearTimeout(tm); if (!focused()) tm = setTimeout(bye, 3000); };
+    t.addEventListener("mouseenter", hold); t.addEventListener("mouseleave", go); // hover holds it a while, never forever
+    t.addEventListener("focusin", () => clearTimeout(tm)); t.addEventListener("focusout", () => setTimeout(go)); // a keyboard user on Dismiss keeps it
+    return t;
+  }
+  // Old numbers standing in (a failed read, the hourly limit, a part that didn't come back): one toast
+  // per episode, so the page never looks stuck; a later good read just updates the numbers.
+  let NOTED = false;
+  function noteFallback() {
+    const v = last;
+    if (!v || v.failedOnly || q.v === "settings" || v.visits) return;
+    const pa = v.partAt || {}, tot = !!pa.total && pa.total !== v.at, brd = !!pa.boards && pa.boards !== v.at;
+    const old = failed === true || failed === "budget";
+    if (!old && !tot && !brd) { if (NOTED) document.querySelectorAll(".toast.fallback").forEach((t) => t.remove()); NOTED = false; return; }
+    if (NOTED || document.hidden) return;
+    NOTED = true;
+    const from = old ? v.at : tot ? pa.total : pa.boards;
+    const what = old ? "new ones" : tot ? "new totals" : "new boards";
+    const when = failed === "budget" ? `at ${at(nextRoom(plan()))}` : old ? "in a minute" : v.range.includesNow ? `at ${at(lastFull + FULL_EVERY)}` : "";
+    showToast("clock", `Showing numbers from ${at(from)}`, `Couldn’t read ${what}${when ? `; trying again ${when}` : " just now"}.`).classList.add("fallback");
+  }
+
+  // ── States ─────────────────────────────────────────────────────────────────────────────────────
+  // With numbers on screen, anything wrong is one quiet banner above them. With nothing to show, a
+  // state card says what happened and what happens next.
+  const at = (t) => clock(new Date(t).toISOString(), last ? last.timezone : undefined);
+  const retryBtn = `<button class="btn" type="button" data-retry>Try again</button>`;
+  function banner(v) {
+    const since = `Showing numbers from ${at(v.at)}`;
+    const lines = [];
+    if (failed === "offline") lines.push([`You’re offline. ${since}; Waggle refreshes when you’re back.`, ""]);
+    else if (failed === "budget") lines.push([`Reading limit for this hour reached. ${since}; more at ${at(nextRoom(plan()))}.`, ""]);
+    else if (failed === "auth") lines.push([`Your sign-in ran out. ${since}.`, `<a class="btn" href="/">Sign in again</a>`]);
+    else if (failed) lines.push([`Couldn’t refresh at ${at(failedAt)}. ${since}; trying again at ${at(Math.max(failedAt + 60e3, nextRoom(plan())))}.`, retryBtn]);
+    const pa = v.partAt || {};
+    if (v.total == null && !v.visits) lines.push(["Couldn’t read the totals just now; the boards below are current.", failed ? "" : retryBtn]);
+    else if (!failed && pa.total && pa.total !== v.at) lines.push([`Couldn’t read the totals just now; showing the numbers from ${at(pa.total)}.`, retryBtn]);
+    if (!failed && pa.boards && pa.boards !== v.at && !(pa.total && pa.total !== v.at)) lines.push([`Couldn’t read the boards just now; showing the numbers from ${at(pa.boards)}.`, retryBtn]);
+    if (v.cut) lines.push(["Too many sites × days for one read: these totals are incomplete. Pick a shorter range.", ""]);
+    return lines.map(([t, a]) => `<p class="banner"><span>${esc(t)}</span>${a}</p>`).join("");
+  }
+  // The read-error screen on a brand-new install: reads can fail until the first row lands, so while no
+  // site has shown a visit yet (this tab), each site keeps its Send a test visit button (a test writes one).
+  let everSeen = false, failAll = []; // failAll: the configured sites, as the failed read's reply named them
+  const sawVisit = (v) => { if (!everSeen && v && Array.isArray(v.sites) && v.sites.some((s) => s.views > 0 || s.last || s.tests > 0 || s.mine > 0)) { everSeen = true; store.set("waggle-seen", "1"); } };
+  function readTests() {
+    const W = (last && last.all) || failAll;
+    if (everSeen || store.get("waggle-seen") || !W.length || q.v === "visits") return "";
+    return `<p class="note">No visit has arrived yet? A test visit also starts Waggle’s storage on a brand-new install.</p><div class="es-sites">${W.slice(0, 20).map((s) => `<div class="es-site">${mark(s, "sm")}<span>${esc(s)}</span><span class="r">${tested[s] ? "Test sent" : "Waiting"}</span><button class="btn" data-test="${esc(s)}">Send a test visit</button></div>`).join("")}</div>`;
+  }
+  function stateCard(kind) {
+    const S = {
+      read: ["Couldn’t read your stats", `Cloudflare didn’t answer. Waggle tries again at ${at(Math.max(failedAt + 60e3, nextRoom(plan())))}. On a brand-new install, the first numbers can take about a minute.`, retryBtn],
+      offline: ["You’re offline", "Waggle loads your stats as soon as you’re back online.", ""],
+      budget: ["Reading limit reached for this hour", `Waggle keeps Cloudflare’s free reads in check: 60 an hour. This screen loads at ${at(nextRoom(plan()))}.`, ""],
+      auth: ["Your sign-in ran out", "Sign in again to see your stats.", `<a class="btn" href="/">Sign in again</a>`],
+      filter: ["This filter link doesn’t work", "One of its filters names a site, page or value Waggle doesn’t know.", `<a class="btn" href="${esc(link({ ...q, ...NOF, site: "" }))}" data-nav>Show every visit</a>`],
+    }[kind];
+    return `<section class="card state"><h3>${S[0]}</h3><p>${esc(S[1])}</p>${S[2] ? `<div class="acts">${S[2]}</div>` : ""}${kind === "read" ? readTests() : ""}</section>`;
+  }
+  function firstSteps(v) {
+    return `<ol class="steps">
+        <li><span>Add a site</span>${addForm("first")}</li>
+        <li><span>Add this line to every page, just before <code>&lt;/head&gt;</code></span><div class="code"><code>${esc(snippet(v))}</code><button class="btn" data-copy="${esc(snippet(v))}">Copy</button></div></li>
+        <li><span>Open your site once. It shows here in about a minute.</span></li>
+      </ol>`;
+  }
+  // A site still waiting for its first visit: a card in the left stack, in the same style as its neighbours.
+  function waitCard(s, v) {
+    const pill = s.mine > 0 ? `<span class="pill"><span class="sw" data-c="var(--up)"></span>Your visit arrived ${esc(clock(s.mineLast, v.timezone))}</span>` : s.tests > 0 ? `<span class="pill"><span class="sw" data-c="var(--up)"></span>Test received ${esc(clock(s.testLast, v.timezone))}</span>` : tested[s.site] ? `<span class="pill"><span class="sw" data-c="var(--ter)"></span>Test sent</span>` : `<span class="pill"><span class="sw" data-c="var(--ter)"></span>Waiting</span>`;
+    return `<div class="card theme wait rv"><h3>${esc(s.site).replace(/-/g, "\u2011")} is waiting for its first visit${pill}</h3>
+      <p>Add this line to every page, just before <code>&lt;/head&gt;</code>. Visits from localhost and preview addresses don’t count${s.mine > 0 ? "; your own visit arrived, so the line works, and it’s left out of the counts" : s.tests > 0 ? "; tests are never counted" : ""}.</p>
+      <div class="code"><code>${esc(snippet(v))}</code><button class="btn" data-copy="${esc(snippet(v))}">Copy</button></div>
+      <div class="acts"><a class="btn" href="https://${esc(s.site)}" target="_blank" rel="noopener">Open site</a><button class="btn" data-test="${esc(s.site)}">Send a test visit</button></div>
+    </div>`;
+  }
+
+  // ── header: ‹ Today · 7 days · 30 days · More ▾ › ──────────────────────────────────────────────
+  const SEG = [["Today", "day"], ["7 days", "7d"], ["30 days", "30d"]];
+  const MORE = [["Yesterday", "day", -1], ["90 days", "90d", 0], ["This month", "month", 0], ["Last month", "month", -1]];
+  const todayOf = (v) => new Date().toLocaleDateString("en-CA", { timeZone: v.timezone }); // now, not when the screen was read
+  function rangeBar(v) {
+    const r = v.range, t = todayOf(v);
+    const onSeg = (kind) => r.kind === kind && r.includesNow && !(kind === "day" && r.to !== t);
+    const segs = SEG.map(([name, kind]) => `<a href="${esc(link({ ...q, r: kind, to: "" }))}" data-nav role="button"${onSeg(kind) ? ' aria-pressed="true"' : ""}${kind === "30d" ? ' class="hide-s"' : ""}>${name}</a>`).join("");
+    const inMore = !SEG.some(([, k]) => onSeg(k));
+    $("#rbtn .rl").textContent = r.label;
+    const ALL = [["Today", "day", 0], ["Yesterday", "day", -1], ["Last 7 days", "7d", 0], ["Last 30 days", "30d", 0], ["Last 90 days", "90d", 0], ["This month", "month", 0], ["Last month", "month", -1]];
+    const menuList = menuFull ? ALL : MORE;
+    const items = menuList.map(([name, kind, back]) => { const to = kind === "month" && back ? dayAdd(t.slice(0, 8) + "01", -1) : dayAdd(t, back); const on = r.label === name || (name === "90 days" && r.kind === "90d" && r.includesNow); return `<a class="mi${on ? " on" : ""}" role="menuitemradio" aria-checked="${on}" href="${esc(link({ ...q, r: kind, to: back ? to : "" }))}" data-nav><span class="l">${name}</span></a>`; }).join("");
+    const chev = (d) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    $("#range").innerHTML = `<a class="btn sq" ${r.prev ? `href="${esc(link({ ...q, r: r.kind, to: r.prev }))}" data-nav` : 'aria-disabled="true"'} aria-label="Earlier" title="Earlier (←)">${chev("M10 3.5 5.5 8l4.5 4.5")}</a>
+      <div class="seg" role="group" aria-label="Range">${segs}<button id="rmore" type="button" aria-haspopup="menu" aria-expanded="${menuOpen}"${inMore ? ' aria-pressed="true"' : ""}><span class="rl">${inMore ? esc(r.label) : "More"}</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+      `;
+    $("#menu").hidden = !menuOpen;
+    $("#menu").innerHTML = `<div class="ml">${items}</div>${menuFull ? `<div class="rsteps"><a class="btn" ${r.prev ? `href="${esc(link({ ...q, r: r.kind, to: r.prev }))}" data-nav` : 'aria-disabled="true"'}>‹ Earlier</a><a class="btn" ${r.next ? `href="${esc(link({ ...q, r: r.kind, to: r.next }))}" data-nav` : 'aria-disabled="true"'}>Later ›</a></div>` : `<div class="mh">‹ › or arrow keys step back and forward</div>`}`;
+    $("#range").insertAdjacentHTML("beforeend", `<a class="btn sq" ${r.next ? `href="${esc(link({ ...q, r: r.kind, to: r.next }))}" data-nav` : 'aria-disabled="true"'} aria-label="Later" title="Later (→)">${chev("M6 3.5 10.5 8 6 12.5")}</a>`);
+  }
+  function greet(v) { const h = +new Date().toLocaleString("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: v.timezone }); return (h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + (v.name ? ", " + v.name : ""); }
+
+  // ── Home: the console's layout on Waggle's numbers ────────────────────────────────────────────
+  function home(v) {
+    const r = v.range, tz = v.timezone, t = v.total, p = v.prevTotal, day = r.kind === "day";
+    const per = (v.sites || []).slice().sort((a, b) => b.visits - a.visits || b.people - a.people);
+    const tot = t ? t.visits : null, pv = t ? t.views : null, ppl = t ? t.people : null; // null renders as "–", never as 0
+    const why = day ? (r.includesNow ? "vs the same time yesterday" : "vs the day before") : r.versus;
+    const ndays = Math.round((dayParse(r.last) - dayParse(r.first)) / 864e5) + 1;
+    const dayWord = day ? (r.includesNow ? "today" : r.label === "Yesterday" ? "yesterday" : "on " + nice(r.to)) : "";
+    const rlab = r.label;
+    // series: the range's days (for one day: the last 14 days, for the sparklines)
+    const S = (v.series || []).map((d) => d);
+    const inR = (d) => d.d >= r.first && d.d <= r.last;
+    const days = S.filter(inR);
+    const hrs = v.hours ? v.hours.hours : null, nowH = v.hours ? v.hours.now : 23;
+    const hourly = hrs ? hrs.map((x) => (x ? x.visits : 0)) : [];
+    const hourlyPV = hrs ? hrs.map((x) => (x ? x.views : 0)) : [];
+    const yHourly = v.hoursPrev ? v.hoursPrev.hours.map((x) => (x ? x.visits : 0)) : null;
+    const lead = per[0];
+    const multi = (v.all || []).length > 1 && !v.site;
+
+    // the recap sentence
+    const R1 = day ? (r.includesNow ? "So far today" : cap(dayWord)) : r.includesNow && r.kind !== "month" ? `Over the last ${ndays} days` : r.kind === "month" && r.includesNow ? "This month so far" : `From ${nice(r.first)} to ${nice(r.last)}`;
+    const where = v.site ? esc(v.site) : (v.all || []).length > 1 ? "your sites" : esc((v.all || [""])[0]);
+    const about = pEst(v) ? "about " : ""; // sampled, or views without a people hash: distinct people are an estimate
+    const ax = !!(v.sampled || v.prevSampled); // a change between estimates
+    let rec = t ? `${R1}, ${about}${fmt(ppl)} ${ppl === 1 ? "person" : "people"} visited ${where}` : "The totals couldn’t be read just now";
+    const leadP = multi ? per.slice().sort((a, b) => b.people - a.people)[0] : null;
+    if (multi && leadP && leadP.people) rec += `, the most on <b><a class="ln" href="${esc(siteLink(leadP.site))}" data-nav>${esc(leadP.site)}</a></b> (${about}${fmt(leadP.people)})`;
+    rec += ".";
+    const src = v.boards && v.boards.sources && v.boards.sources[0];
+    if (src && tot) rec += ` <em>Most visits came ${src.key ? "from " + esc(source(src.key)) : "direct"}.</em>`;
+    const dl = p ? pct(ppl, p.people) : null;
+    const upd = r.includesNow ? `Updated ${clock(v.at, tz)} · counting since setup` : `${nice(r.first)}${r.first !== r.last ? " – " + nice(r.last) : ""} · final`;
+
+    // tiles
+    const spk = (key) => (day ? spark((S.length ? S : [{}]).map((d) => d[key] || 0), "var(--ink)", 32, true) : spark(days.map((d) => d[key] || 0), "var(--ink)", 32, true));
+    const ppvNow = tot ? pv / tot : null, ppvPrev = p && p.visits ? p.views / p.visits : null; // no ratio without visits
+    const kpis = `<section class="grid4 kpis quiet">
+      ${kpi(`<span class="sw" data-c="var(--ink)"></span>People`, fmt(ppl), pEst(v) ? pEstWhy(v) : day ? "Counted once a day" : `Daily people, ${ndays} days added up`, spk("people"), deltaPill(p ? pct(ppl, p.people) : null, why, ax || pEst(v)))}
+      ${kpi(`<span class="sw" data-c="var(--ink)"></span>Visits`, fmt(tot), rlab, spk("visits"), deltaPill(p ? pct(tot, p.visits) : null, why, ax))}
+      ${kpi(`<span class="sw" data-c="var(--ink)"></span>Page views`, fmt(pv), rlab, day && hrs ? spark(hourlyPV.slice(0, nowH + 1).concat(Array(Math.max(0, 23 - nowH)).fill(0)), "var(--ink)", 24, true) : spk("views"), deltaPill(p ? pct(pv, p.views) : null, why, ax))}
+      ${kpi(`<span class="sw" data-c="var(--ink)"></span>Pages per visit`, tot ? ppvNow.toFixed(1) : "–", "Page views ÷ visits", spark((day ? S : days).map((d) => (d.visits ? d.views / d.visits : 0)), "var(--ink)", 32, true), deltaPill(ppvPrev && ppvNow != null ? pct(ppvNow, ppvPrev) : null, why, ax))}
+    </section>`;
+
+    // left stack: who leads, right now, where they came from
+    const shareBar = per.filter((x) => x.visits).map((x) => `<i data-flex="${x.visits}" data-c="${esc(color(x.site))}" title="${esc(x.site)}: ${fmt(x.visits)} visits, ${Math.round((x.visits / (tot || 1)) * 100)}%"></i>`).join("") || `<i data-flex="1" data-c="#ffffff14"></i>`;
+    const leadCard = tot == null ? "" : `<div class="card theme rv${tot && multi ? " link" : ""}"${tot && multi ? ` data-go="${esc(siteLink(lead.site))}"` : ""}><h3>${tot ? esc(lead.site) + " leads " + (day ? dayWord : "this stretch") : "A quiet " + (r.includesNow && day ? "day so far" : day ? "day" : "stretch")}<span class="pill"><span class="sw" data-c="${esc(tot ? color(lead.site) : "var(--ter)")}"></span>${tot ? Math.round((lead.visits / tot) * 100) + "% of visits" : "0 visits"}</span></h3>
+        <p>${tot ? `${fmt(lead.visits)} of ${fmt(tot)} visits went to ${esc(lead.site)}${per[1] && per[1].visits ? `, then ${esc(per[1].site)} with ${fmt(per[1].visits)}` : ""}.` : "No visits recorded in this range."}</p>
+        <div class="nums"><div><b>${fmt(lead ? lead.visits : 0)}</b><span>visits</span></div><div><b>${fmt(lead ? lead.views : 0)}</b><span>page views</span></div><div class="share">${shareBar}</div></div></div>`;
+    const L = v.latest || [];
+    const lastHour = L.filter((x) => Date.now() - Date.parse(x.t) < 3600e3).length;
+    const l0 = L[0];
+    const nowCard = r.includesNow ? `<div class="card theme rv"><h3>Right now<span class="pill"><span class="sw" data-c="var(--up)"></span>${lastHour >= 12 ? "12+" : fmt(lastHour)} page ${lastHour === 1 ? "view" : "views"} in the last hour</span></h3><p>${l0 ? `Latest page view ${ago(l0.t)}: ${esc(l0.site)}${l0.path && l0.path !== "/" ? " " + esc(l0.path) : ""}, from ${flag(l0.country)} ${esc(ctry(l0.country))}${l0.utm ? ` via ${esc(l0.utm)} (utm)` : l0.ref ? ` via ${esc(l0.ref)}` : ""}, on ${esc(l0.device)}.` : "No visits yet today."}</p></div>` : "";
+    const sr = (v.boards && v.boards.sources) || [];
+    const srcTot = tot;
+    const srcCard = sr.length ? `<div class="card theme rv"><h3>${esc(cap(source(sr[0].key)))} sent the most${srcTot ? `<span class="pill"><span class="sw" data-c="var(--sec)"></span>${Math.round((sr[0].visits / srcTot) * 100)}% of visits</span>` : ""}</h3><p>${fmt(sr[0].visits)} visits${sr[1] ? `, then ${esc(source(sr[1].key))} with ${fmt(sr[1].visits)}` : ""}${sr[2] ? ` and ${esc(source(sr[2].key))} with ${fmt(sr[2].visits)}` : ""}.</p></div>` : "";
+
+    const peak = hourly.slice(0, nowH + 1).reduce((b, x, i) => (x > hourly[b] ? i : b), 0);
+    const h2 = tot == null ? (day ? "Visits per hour" : "Visits per day") : day
+      ? (tot ? `${fmt(tot)} ${tot === 1 ? "visit" : "visits"}${r.includesNow ? " so far" : ""}, busiest at ${hh(peak)}` : r.includesNow ? "Waiting for the first visit" : "No visits " + dayWord)
+      : `${fmt(tot)} visits, ${fmt(Math.round(tot / Math.max(1, days.length)))} a day`;
+    const heroCard = `<div class="card hero rv"><div class="lab"><span>${day ? nice(r.to) : nice(r.first) + " – " + nice(r.last)}</span><span>${day ? "Per hour" : "Per day"}</span></div>
+      <h2>${h2}</h2>${day && !v.hours ? `<p class="empty">Couldn’t load the hours just now.</p>` : `<svg id="hchart" role="img" aria-label="Visits over time"></svg>`}
+      <div class="legend"><span><i></i>Visits${multi ? ", all sites" : ""}</span>${day && v.hours && yHourly && yHourly.some((x) => x) ? `<span><i class="d"></i>${r.includesNow ? "Yesterday" : "Day before"}</span>` : ""}<span id="deploy-key" hidden><i class="p"></i>Deploys</span></div><p id="deploy-note" class="built" hidden></p></div>`;
+
+    const ct = (v.boards && v.boards.countries) || null;
+    const mapCard = `<section class="card mapcard rv"><div class="m"><div class="hd2">Where visits come from<span>${ct ? ct.filter((x) => x.key).length : 0} ${ct && ct.filter((x) => x.key).length === 1 ? "country" : "countries"} · ${esc(rlab.toLowerCase())}</span></div><svg id="worldmap-slot"></svg></div>${board("Countries", esc(rlab), ct ? rows(ct.map((x) => [x.key, x.visits]), { c: "var(--sec)", pre: (k) => flag(k), lab: (k) => esc(ctry(k)), max: 7, whole: tot ?? 0, click: (x) => vlink({ fc: x[0] || "XX" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}</section>`;
+    const B = v.boards || {};
+    const boards = `<section class="grid4 mt">
+      ${board("Sites", esc(rlab), v.sites ? rows(per.map((s) => [s.site, s.visits, s.site]), { click: (x) => siteLink(x[2]), max: 7, site: true, whole: tot ?? 0 }) : `<p class="empty">Couldn’t load this just now.</p>`, "bsites")}
+      ${board("Referrers", esc(rlab), B.sources ? rows(B.sources.map((x) => [x.key, x.visits]), { c: "var(--sec)", lab: (k) => esc(source(k)), whole: tot ?? 0, click: (x) => vlink({ fr: x[0] || "(direct)" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
+      ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views, x.site]), { lab: (k, x) => esc((multi ? x[2] + " · " : "") + (k || "/")), site: multi, whole: pv ?? 0, click: (x) => vlink({ fs: x[2], fp: x[0] || "/" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
+      ${board("Devices", esc(rlab), B.devices ? rows(B.devices.map((x) => [x.key, x.visits]), { c: "var(--sec)", lab: (k) => esc(cap(k || "unknown")), whole: tot ?? 0, click: (x) => vlink({ fd: x[0] || "unknown" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
+    </section>`;
+
+    const table = latestTable(v, multi, 8);
+
+    const waiting = r.includesNow ? (v.sites || []).filter((s) => s.views === 0) : [];
+    const waitCards = waiting.slice(0, 2).map((s) => waitCard(s, v)).join("");
+    const ek = emptyKind(v);
+    if (ek === "fresh" || ek === "range") return emptyScreen(ek, v);
+
+    return `<section class="leadband rv">
+        <div><div class="huge">${fmt(ppl)}</div><div class="cap"><span>${about}${ppl === 1 ? "person" : "people"} ${day ? dayWord : "in " + ndays + " days, counted daily"}</span><span>${fmt(tot)} ${tot === 1 ? "visit" : "visits"} · ${fmt(pv)} page ${pv === 1 ? "view" : "views"}</span>${dl != null ? `<span class="${dl >= 0 ? "up" : "down"}" title="People ${esc(why)}">${dl >= 0 ? "+" : ""}${dl}%</span>` : ""}</div></div>
+        <div>${sinceLine(v)}<p>${rec}</p><div class="upd" id="upd">${esc(upd)}</div></div>
+      </section>
+      ${`${kpis}
+      <section class="split"><div class="stack">${waitCards}${leadCard}${nowCard}${waiting.length ? "" : srcCard}</div>${heroCard}</section>
+      ${mapCard}${boards}${table}`}`;
+  }
+
+  // ── the latest page views (exact), Home and the site page ────────────────────────────────────
+  function latestTable(v, multi, max) {
+    const r = v.range, tz = v.timezone, L = v.latest || [];
+    return L.length || r.includesNow || v.latest === null ? `<section class="card tbl rv mt" id="latest"><div class="hd">${r.includesNow ? "Latest page views" : "Last page views in this range"}<span><i class="hm">${v.latestSampled ? "may be a sample" : v.latestSampled === false ? "exact" : "newest kept"} · ${fmt(Math.min(max, L.length))} shown</i></span></div><table><thead><tr><th>When</th>${multi ? "<th>Site</th>" : ""}<th>Page</th><th class="hide-s">From</th><th class="hide-s">Country</th><th class="hide-s">Device</th></tr></thead><tbody>${v.latest === null ? `<tr><td colspan="6" class="dim">Couldn’t load this just now.</td></tr>` : L.length ? L.slice(0, max).map((x) => `<tr><td title="${esc(nice(new Date(x.t).toLocaleDateString("en-CA", { timeZone: tz })) + " " + clock(x.t, tz))}">${ago(x.t)}</td>${multi ? `<td>${mark(x.site, "sm")}${esc(x.site)}</td>` : ""}<td>${esc(x.path)}</td><td class="hide-s ${x.ref || x.utm ? "" : "dim"}">${x.visit ? esc(x.utm ? x.utm + " (utm)" : x.ref ? x.ref : "Direct") : x.nav === "reload" ? "Reload" : "Within the site"}</td><td class="hide-s">${flag(x.country)}${esc(ctry(x.country))}</td><td class="hide-s dim">${esc(x.device)} · ${esc(x.browser)}</td></tr>`).join("") : `<tr><td colspan="6" class="dim">No visits yet today</td></tr>`}</tbody></table></section>` : "";
+  }
+
+  // ── one site: the console's site page (header back to Sites, four tiles, hero, four boards, latest) ─
+  function siteView(v) {
+    const r = v.range, tz = v.timezone, t = v.total, day = r.kind === "day", z = v.site, c = color(z);
+    const tot = t ? t.visits : null, pv = t ? t.views : null, ppl = t ? t.people : null, rlab = r.label;
+    const dayWord = day ? (r.includesNow ? "today" : r.label === "Yesterday" ? "yesterday" : "on " + nice(r.to)) : "lately";
+    const B = v.boards || {}, topC = B.countries && B.countries.find((x) => x.key), topR = B.sources && B.sources[0];
+    const h2 = tot == null ? (day ? "Visits per hour" : "Visits per day") : day
+      ? (tot ? `${fmt(tot)} ${tot === 1 ? "visit" : "visits"}${r.includesNow ? " so far" : ""}` : r.includesNow ? "Waiting for the first visit" : "No visits " + dayWord)
+      : `${fmt(tot)} visits, ${fmt(Math.round(tot / Math.max(1, (v.series || []).filter((d) => d.d >= r.first && d.d <= r.last).length || 1)))} a day`;
+    const fail = `<p class="empty">Couldn’t load this just now.</p>`;
+    const me = (v.sites || []).find((x) => x.site === z);
+    const wait = r.includesNow && me && me.views === 0 && !Object.values(me.series || {}).some((d) => d.views) ? `<div class="mt0">${waitCard(me, v)}</div>` : "";
+    return `${wait}<div class="bhead"><div><h1>${mark(z, "lg")}How ${esc(z)} is doing ${dayWord}</h1>
+      <p class="built">Built from ${fmt(tot)} ${tot === 1 ? "visit" : "visits"} · <a href="https://${esc(z)}" target="_blank" rel="noopener">${esc(z)}</a> · ${esc(rlab.toLowerCase())} · ${esc(clock(v.at, tz))}</p></div></div>
+    <section class="grid4">
+      ${kpi("People", fmt(ppl), `${pEst(v) ? "About · " : ""}${fmt(tot)} ${tot === 1 ? "visit" : "visits"} · ${esc(rlab)}`)}
+      ${kpi("Page views", fmt(pv), tot ? (pv / tot).toFixed(1) + " per visit" : "–")}
+      ${kpi("Top country", !B.countries ? "–" : topC ? flag(topC.key) + esc(ctry(topC.key)) : B.countries.length ? "Unknown" : "–", !B.countries ? "Couldn’t load this just now" : topC ? fmt(topC.visits) + " visits" : B.countries.length ? "Countries not known" : "nobody yet")}
+      ${kpi("Top source", !B.sources ? "–" : topR ? esc(topR.key ? source(topR.key) : "Direct") : "–", !B.sources ? "Couldn’t load this just now" : topR ? fmt(topR.visits) + " visits" : "nobody yet")}
+    </section>
+    <section class="card hero rv mt"><div class="lab"><span>${day ? "Per hour" : "Per day"}</span><span>${day ? nice(r.to) : nice(r.first) + " – " + nice(r.last)}</span></div>
+      <h2>${h2}</h2>${day && !v.hours ? `<p class="empty">Couldn’t load the hours just now.</p>` : `<svg id="hchart" role="img" aria-label="Visits over time"></svg>`}
+      <div class="legend"><span><i></i>Visits</span>${day && v.hours && v.hoursPrev && v.hoursPrev.hours.some((x) => x && x.visits) ? `<span><i class="d"></i>${r.includesNow ? "Yesterday" : "Day before"}</span>` : ""}<span id="deploy-key" hidden><i class="p"></i>Deploys</span></div><p id="deploy-note" class="built" hidden></p></section>
+    <section class="grid2 mt">
+      ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views]), { c, whole: pv ?? 0, max: 8, click: (x) => vlink({ fs: z, fp: x[0] || "/" }) }) : fail)}
+      ${board("Referrers", esc(rlab), B.sources ? rows(B.sources.map((x) => [x.key, x.visits]), { c, lab: (k) => esc(source(k)), whole: tot ?? 0, max: 8, click: (x) => vlink({ fs: z, fr: x[0] || "(direct)" }) }) : fail)}
+      ${board("Countries", esc(rlab), B.countries ? rows(B.countries.map((x) => [x.key, x.visits]), { c, pre: (k) => flag(k), lab: (k) => esc(ctry(k)), whole: tot ?? 0, max: 8, click: (x) => vlink({ fs: z, fc: x[0] || "XX" }) }) : fail)}
+      ${board("Devices", esc(rlab), B.devices ? rows(B.devices.map((x) => [x.key, x.visits]), { c, lab: (k) => esc(cap(k || "unknown")), whole: tot ?? 0, click: (x) => vlink({ fs: z, fd: x[0] || "unknown" }) }) : fail)}
+    </section>
+    <section class="card board mt"><div class="hd">Funnels <a class="btn" href="${esc(fURL({ site: z, newf: "1" }))}" data-nav>New funnel</a></div>
+      ${(v.demo != null ? (funnel?.demoFunnels || []).filter((f) => f.site === z) : v.siteFunnels || []).map((f) => `<a class="btn" href="${esc(fURL({ site: z, fid: f.id }))}" data-nav>${esc(f.name)} · ${f.steps.length} steps</a>`).join("") || '<p class="empty">No funnels for this site yet.</p>'}</section>
+    ${v.searchConsole ? `<div class="mt" id="search-board" data-site="${esc(z)}"></div>` : ""}
+    ${latestTable(v, false, 12)}`;
+  }
+
+  const searchResults = new Map(), searchPending = new Map();
+  async function loadSearch(site, sites) {
+    const host = $("#search-board");
+    if (!host || host.dataset.site !== site) return;
+    const key = [site, DQ(), ...sites].join("|");
+    let result = searchResults.get(key);
+    if (!result || result.until <= Date.now()) {
+      host.innerHTML = board("Search queries", "Google", '<p class="empty">Loading…</p>');
+      if (!searchPending.has(key)) {
+        const path = "/api/search" + qs(q.demo == null ? {} : { demo: q.demo, search: q.search }, { site });
+        searchPending.set(key, api(path, { cache: "default", signal: AbortSignal.timeout(26000) })
+          .then(async (r) => {
+            const data = await r.json();
+            return r.ok ? { data } : { error: typeof data.error === "string" ? data.error : "google-unavailable" };
+          }).catch(() => ({ error: "google-unavailable" })).finally(() => searchPending.delete(key)));
+      }
+      result = await searchPending.get(key);
+      if (searchResults.size >= 100) searchResults.delete(searchResults.keys().next().value);
+      searchResults.set(key, { ...result, until: Date.now() + (result.data ? 15 : 1) * 60e3 });
+    }
+    if (!host.isConnected || host.dataset.site !== site) return;
+    if (result.error === "off") { host.replaceChildren(); return; }
+    const reason = {
+      property: "Give your Google account access to this site’s Search Console property.",
+      "google-sign-in": "Check the Google credentials on your console Worker.",
+    };
+    const data = result.data;
+    const subtitle = data ? `Google · ${esc(nice(data.from))} – ${esc(nice(data.to))} · clicks` : "Google";
+    const content = data ? rows(data.rows, { c: color(site), max: 10, lab: (query, row) =>
+      `<span class="search-query">${esc(query)}</span> <span class="dim search-meta">${fmt(row[2])} impressions · position ${esc(row[3])}</span>`,
+    }, "Google reported no queries for these dates.") : `<p class="empty">${esc(Object.hasOwn(reason, result.error) ? reason[result.error] : "Google couldn’t load queries right now.")}</p>`;
+    host.innerHTML = board("Search queries", subtitle, content);
+    sizes(host, false);
+  }
+
+  // ── Visits (Live): every page view over the range, filtered on the server ─────────────────────
+  // Chips live in the address (fs site, fp page, fr source, fc country, fd device, fk kind), so a
+  // filtered screen is a link. A board row opens this screen with its own filter.
+  const LFK = [
+    ["fs", "Site", (x) => x[1], (v) => `${mark(v, "sm")}${esc(v)}`],
+    ["fp", "Page", (x) => x[2], (v) => esc(v)],
+    ["fr", "Source", (x) => x[3] || "(direct)", (v) => esc(v === "(direct)" ? "Direct" : source(v))],
+    ["fc", "Country", (x) => x[4] || "XX", (v) => flag(v) + esc(ctry(v))],
+    ["fd", "Device", (x) => x[5] || "unknown", (v) => esc(cap(v))],
+    ["fk", "Kind", (x) => (x[7] ? "visit" : "view"), (v) => (v === "visit" ? "First page of a visit" : "Later page view")],
+  ];
+  const vlink = (f) => link({ ...q, v: "visits", site: "", ...Object.fromEntries(LFK.map(([k]) => [k, ""])), ...f });
+  const activeF = () => LFK.filter(([k]) => q[k]);
+  const visitCountries = (v) => { const m = {}; for (const [, c, n] of (v.visits && v.visits.by) || []) if (n) m[c === "XX" ? "" : c] = (m[c === "XX" ? "" : c] || 0) + n; return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+  const XSVG = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5m0-5-5 5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
+  function fbar() {
+    const ks = activeF();
+    return `<div class="fbar" id="fbar">${ks.map(([k, n, , lab]) => `<span class="fchip" data-k="${k}"><button class="b" type="button" title="Change"><span class="k">${n}</span><span class="o">is</span><span class="v">${lab(q[k])}</span></button><button class="xx" type="button" aria-label="Remove ${n} filter">${XSVG}</button></span>`).join("")}
+      <button class="addf" id="addf" type="button" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>Filter</button>${ks.length > 1 ? `<a class="addf" id="fclear" href="${esc(vlink({}))}" data-nav>Clear all</a>` : ""}</div>`;
+  }
+  function visitsView(v) {
+    const r = v.range, tz = v.timezone, V = v.visits, hasF = activeF().length > 0, rl = r.label.toLowerCase();
+    const fromFunnel = !!q.fdrop;
+    const live = !fromFunnel && r.includesNow && r.kind === "day";
+    const by = V.by, rs = V.rows || [];
+    const tot = by ? by.reduce((a, x) => a + x[2], 0) : null, views = by ? by.reduce((a, x) => a + x[3], 0) : null;
+    const sm = {}; for (const [site, , n] of by || []) if (n) sm[site] = (sm[site] || 0) + n;
+    const sl = Object.entries(sm).sort((a, b) => b[1] - a[1]).map(([z, n]) => [z, n, z]);
+    const cl = visitCountries(v).filter(([c]) => c);
+    const T = todayOf(v), Y = dayAdd(T, -1), dayOfT = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: tz });
+    const groups = []; for (const x of rs) { const d = dayOfT(x[0]), g = groups[groups.length - 1]; if (!g || g.d !== d) groups.push({ d, xs: [x] }); else g.xs.push(x); }
+    const dn = (d) => (d === T ? "Today" : d === Y ? "Yesterday" : nice(d));
+    const fa = (k, x, inner) => { const f = LFK.find((y) => y[0] === k), val = f[2](x); return q[k] === val ? inner : `<span data-f="${k}" data-fv="${esc(val)}">${inner}</span>`; };
+    const gap = `<div class="vgap">More visits landed here than one check reads. <button class="addf" type="button" data-retry>Refresh</button></div>`;
+    const row = (x) => `<div class="vrow${NEWROWS.has(rowKey(x)) ? " new" : ""}" data-go="${esc(siteLink(x[1]))}"><span class="t" title="${esc(clock(x[0], tz))}">${ago(x[0])}</span>${mark(x[1])}<span class="pg">${fa("fs", x, esc(x[1]))} <span class="pp">${fa("fp", x, esc(x[2]))}</span></span><span class="c"><span>${fa("fc", x, flag(x[4]) + esc(ctry(x[4])))}</span></span><span class="r">${fa("fr", x, esc(x[3] ? source(x[3]) : "Direct"))}</span><span class="d">${fa("fd", x, esc(cap(x[5] || "unknown")))}${x[6] ? " · " + esc(x[6]) : ""}</span></div>`;
+    const fail = `<p class="empty">Couldn’t load this just now.</p>`;
+    const empty = V.rows === null ? "Couldn’t load these visits just now." : hasF ? `No visits match these filters ${r.kind === "day" ? (r.includesNow ? "today" : "on " + nice(r.to)) : "in " + esc(rl)}.` : r.includesNow ? "No visits yet. They show here about a minute after they land." : `No visits ${r.kind === "day" ? "on " + nice(r.to) : "in " + esc(rl)}.`;
+    return `<div class="bhead"><div><h1>${esc(r.label)}${live && !hasF ? `<span class="livedot" title="Today, newest first"></span>` : ""}</h1><p class="built">${fromFunnel ? "Visits from this funnel selection" : hasF ? "Filtered" : "Every visit"} over ${esc(rl)} · ${V && V.sampled ? "a sample (busy range)" : "exact"}, cookieless · newest first</p></div></div>
+    ${fbar()}
+    <section class="card livetop rv"><div class="m"><div class="hd2">${esc(r.label)}${hasF ? ", filtered" : ""}<span class="dim">${by ? `${cl.length} ${cl.length === 1 ? "country" : "countries"}` : "Couldn’t load this just now"}</span></div>${by ? `<svg id="worldmap-slot"></svg>` : ""}</div>
+      <div class="st"><div class="nums n0"><div><b>${fmt(tot)}</b><span>visits, ${esc(rl)}</span></div><div><b>${fmt(views)}</b><span>page views</span></div></div>
+      <div class="board bare"><div class="hd">Sites<span>visits${hasF ? ", filtered" : ""}</span></div>${by ? rows(sl, { click: (x) => vlink({ ...Object.fromEntries(activeF().map(([k]) => [k, q[k]])), fs: x[2] }), max: 6, site: true }, "No visits") : fail}</div></div></section>
+    <section class="card feed rv mt"><div class="hd">Visits<span class="fcount">${views != null ? `${fmt(rs.length)} of ${fmt(views)} page views shown` : `${fmt(rs.length)} shown`}</span></div>
+      ${groups.length ? groups.map((g) => `<h4>${esc(dn(g.d))}</h4>${g.xs.map((x) => row(x) + (V.gapAfter === rowKey(x) ? gap : "")).join("")}`).join("") : `<p class="empty fe">${empty}</p>`}
+      ${V.more || V.err ? `<div class="lmore">${V.err ? `<span class="merr">${esc(V.err)}</span>` : ""}${V.more ? `<button class="addf" id="lmore" type="button">${V.busy ? "Loading…" : V.err ? "Try again" : "Show 50 more"}</button>` : ""}</div>` : ""}</section>`;
+  }
+  // The filter menu: pick a kind, then a value (values from what's loaded; sites and countries from the totals).
+  let FM = null;
+  const at_ = (t) => clock(new Date(t).toISOString(), last ? last.timezone : undefined);
+  function closeFM() { if (FM) { FM.remove(); FM = null; } const a = $("#addf"); if (a) a.setAttribute("aria-expanded", "false"); }
+  function openFM(anchor, key) {
+    closeFM();
+    const V = last && last.visits; if (!V) return;
+    const m = document.createElement("div"); m.className = "fmenu"; m.setAttribute("role", "menu"); FM = m; document.body.append(m);
+    const rc = anchor.getBoundingClientRect(), lx = Math.max(16, Math.min(innerWidth - 296, rc.left)), mx = lx < rc.left - 8 ? "right" : "left";
+    m.style.left = lx + "px";
+    const below = innerHeight - rc.bottom - 112, above = rc.top - 80; // leave the dock clear
+    if (below >= 240 || below >= above) { m.style.setProperty("--mo", "top " + mx); m.style.top = rc.bottom + 6 + "px"; m.style.maxHeight = Math.min(420, below) + "px"; }
+    else { m.style.setProperty("--mo", "bottom " + mx); m.style.top = "auto"; m.style.bottom = innerHeight - rc.top + 6 + "px"; m.style.maxHeight = Math.min(420, above) + "px"; }
+    $("#addf") && $("#addf").setAttribute("aria-expanded", "true");
+    const values = (k) => {
+      if (q.fdrop) {
+        const get = LFK.find(([key]) => key === k)[2], counts = new Map();
+        for (const x of funnel.visitRows(k)) counts.set(get(x), (counts.get(get(x)) || 0) + 1);
+        if (q[k] && !counts.has(q[k])) counts.set(q[k], 0);
+        return [...counts].sort((a, b) => (b[0] === q[k]) - (a[0] === q[k]) || b[1] - a[1]);
+      }
+      const sv = VALS.get(dk(q) + "|" + k);
+      if (sv) { const l = sv.map(([val, , n]) => [val, n]); if (q[k] && !l.some(([v]) => v === q[k])) l.unshift([q[k], 0]); return l.sort((a, b) => (b[0] === q[k]) - (a[0] === q[k])); }
+      const cnt = new Map();
+      if (k === "fs" || k === "fc") for (const [site, c, n] of V.by || []) { const val = k === "fs" ? site : c || "XX"; if (n) cnt.set(val, (cnt.get(val) || 0) + n); }
+      else { const f = LFK.find((x) => x[0] === k); for (const x of V.rows || []) { const val = f[2](x); cnt.set(val, (cnt.get(val) || 0) + 1); } }
+      if (q[k] && !cnt.has(q[k])) cnt.set(q[k], 0);
+      return [...cnt].sort((a, b) => (b[0] === q[k]) - (a[0] === q[k]) || b[1] - a[1]); // the current pick sits first
+    };
+    const keys = () => {
+      m.innerHTML = `<div class="ml">${LFK.map(([k, n]) => `<button class="mi" type="button" data-key="${k}" role="menuitem"><span class="l">${n}</span><span class="n">${values(k).length}</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`).join("")}</div>`;
+      const b = m.querySelector(".mi"); if (b) b.focus();
+    };
+    const vals = (k) => {
+      if (!q.fdrop && !VALS.has(dk(q) + "|" + k) && !m.dataset["asked" + k]) { m.dataset["asked" + k] = "1"; m.innerHTML = `<p class="none">Loading…</p>`; loadVals(k).then(() => { if (FM === m) vals(k); }); return; }
+      const f = LFK.find((x) => x[0] === k), list = values(k);
+      m.innerHTML = `<div class="mh">${key ? esc(f[1]) : `<button type="button" data-back><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 3l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>${esc(f[1])}</button>`}<span class="cnt">${list.length}</span></div>${list.length > 8 ? `<input type="search" autocomplete="off" placeholder="Search ${esc(f[1].toLowerCase())}" aria-label="Search">` : ""}<div class="ml"></div>`;
+      const draw = (t) => {
+        const ql = (t || "").toLowerCase();
+        const ls = list.filter(([val]) => !ql || (val + " " + f[3](val).replace(/<[^>]+>/g, "")).toLowerCase().includes(ql));
+        m.querySelector(".ml").innerHTML = ls.length ? ls.map(([val, n]) => `<a class="mi${q[k] === val ? " on" : ""}" href="${esc(vlink({ ...Object.fromEntries(activeF().map(([x]) => [x, q[x]])), [k]: q[k] === val ? "" : val }))}" data-nav role="menuitemradio" aria-checked="${q[k] === val}"${q[k] === val ? ` aria-label="${esc(f[3](val).replace(/<[^>]+>/g, ""))}, selected. Clear filter"` : ""}><span class="l">${f[3](val)}</span><span class="n">${fmt(n)}</span></a>`).join("") : `<p class="none">Nothing matches</p>`;
+        sizes();
+      };
+      draw();
+      const inp = m.querySelector("input"); if (inp) { inp.oninput = () => draw(inp.value); inp.focus(); } else { const b = m.querySelector(".mi"); if (b) b.focus(); }
+      const bk = m.querySelector("[data-back]"); if (bk) bk.onclick = keys;
+    };
+    if (key) vals(key); else keys();
+    m.addEventListener("click", (e) => { const b = e.target.closest("[data-key]"); if (b) vals(b.dataset.key); });
+  }
+  // A filter's values with that filter left out, so its chip can switch (US → Canada). 1 read, kept per screen.
+  const VALS = { m: new Map(), get(k) { const e = this.m.get(k); return e && Date.now() - e.at < 120e3 ? e.list : null; }, has(k) { return !!this.get(k); }, set(k, list) { this.m.set(k, { at: Date.now(), list }); } };
+  const valsBusy = new Map();
+  function loadVals(k) {
+    const key = dk(q) + "|" + k;
+    if (VALS.has(key)) return Promise.resolve();
+    if (valsBusy.has(key)) return valsBusy.get(key); // one request per list at a time
+    const run = (async () => {
+      if (!(await reserve(isDemo(q) ? 0 : 1)) || dk(q) + "|" + k !== key) return;
+      const ac = new AbortController(), stop = setTimeout(() => ac.abort(), 15e3);
+      try { const j = await api("/api/view" + qs({ ...q, v: "visits" }, { vals: k }), { signal: ac.signal }).then((x) => (x.ok ? x.json() : null)); if (j && j.vals) VALS.set(key, j.vals.list); } catch {}
+      clearTimeout(stop);
+    })().finally(() => valsBusy.delete(key));
+    valsBusy.set(key, run);
+    return run;
+  }
+  let liveTimer = 0, NEWROWS = new Set();
+  const rowKey = (x) => x.join("|");
+  function liveNext() {
+    clearTimeout(liveTimer);
+    const V = last && last.visits;
+    if (!V || document.hidden || failed || !last.range.includesNow || last.range.kind !== "day" || lastHere !== dk(q)) return;
+    liveTimer = setTimeout(livePoll, 120e3);
+  }
+  let liveAC = null;
+  async function livePoll() {
+    const here = dk(q), L = last, V = L && L.visits;
+    if (!V || !V.rows || lastHere !== here || document.hidden) return;
+    // Look back two minutes from the last read (rows land about a minute late), boundary included; what's
+    // already on screen is matched by occurrence, so two identical page views in one second both count.
+    const mark = V.seenAt || Date.parse(V.until), since = new Date(mark - 120e3).toISOString(); // server times only
+    if (!(await reserve(isDemo(q) ? 0 : 1)) || dk(q) !== here || last !== L || document.hidden) return liveNext();
+    let j = null; liveAC = new AbortController(); const ac = liveAC, stop = setTimeout(() => ac.abort(), 15e3);
+    try { j = await api("/api/view" + qs({ ...q, v: "visits", r: L.range.kind, to: L.range.to }, { page: 1, since }), { signal: ac.signal }).then((x) => (x.ok ? x.json() : null)); } catch {}
+    clearTimeout(stop); liveAC = null;
+    if (dk(q) !== here || last !== L || document.hidden) return;
+    const got = j && j.visits && j.visits.rows;
+    const rush = !!got && got.length >= 50; // more landed than one check reads: keep what's here, mark the gap
+    if (got) {
+      V.seenAt = Date.parse(j.visits.until);
+      if (j.visits.sampled) V.sampled = true; // once a sample, the feed says so
+      const have = new Map(); for (const x of V.rows) if (x[0] >= since) have.set(rowKey(x), (have.get(rowKey(x)) || 0) + 1);
+      const fresh = []; for (const x of got) { const k = rowKey(x), n = have.get(k) || 0; if (n) have.set(k, n - 1); else fresh.push(x); }
+      if (fresh.length) {
+        V.rows = fresh.concat(V.rows).sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+        NEWROWS = new Set(fresh.map(rowKey));
+        if (rush) V.gapAfter = rowKey(got[got.length - 1]);
+        // New on screen = new to the totals too; the full read every 10 minutes squares any difference.
+        if (V.by) for (const x of fresh) { const e = V.by.find((b) => b[0] === x[1] && b[1] === x[4]); if (e) { e[2] += x[7]; e[3] += 1; } else V.by.push([x[1], x[4], x[7], 1]); }
+        render(L); sizes(); NEWROWS = new Set();
+      }
+    }
+    liveNext();
+  }
+  async function loadMore() {
+    const here = dk(q), L = last, V = L && L.visits;
+    if (!V || !V.more || !V.rows || !V.rows.length || V.busy || lastHere !== here) return; // only the feed that's on screen for this address
+    V.busy = true; V.err = ""; render(L); sizes();
+    // Keyset paging: continue from the last row shown (its instant, and how many rows at that instant are
+    // already here), on the range as it was resolved, so new arrivals or midnight never shift the pages.
+    const lt = V.rows[V.rows.length - 1][0], at = V.rows.filter((x) => x[0] === lt).length;
+    const ok = await reserve(isDemo(q) ? 0 : 1);
+    let j = null;
+    if (ok && dk(q) === here && last === L) {
+      const ac = new AbortController(), stop = setTimeout(() => ac.abort(), 15e3);
+      try { j = await api("/api/view" + qs({ ...q, v: "visits", r: L.range.kind, to: L.range.to }, { page: 1, until: lt, off: at }), { signal: ac.signal }).then((x) => (x.ok ? x.json() : null)); } catch {}
+      clearTimeout(stop);
+    }
+    V.busy = false;
+    V.err = !ok ? `Reading limit reached; more at ${at_(nextRoom(1))}` : !(j && j.visits && j.visits.rows) ? "Couldn’t load more" : j.visits.expired ? "Older visits have aged out of the 90 days Waggle keeps" : "";
+    if (dk(q) !== here || last !== L || last.visits !== V) return; // moved on meanwhile: the note stays with its own feed
+    if (j && j.visits && j.visits.rows) { V.rows = V.rows.concat(j.visits.rows); if (j.visits.sampled) V.sampled = true; V.more = j.visits.more || !!j.visits.expired; if (j.visits.expired) V.more = false; }
+    render(last); sizes();
+  }
+  document.addEventListener("click", (e) => {
+    const f = e.target.closest(".vrow [data-f]");
+    if (f) { e.preventDefault(); e.stopPropagation(); go(vlink({ ...Object.fromEntries(activeF().map(([k]) => [k, q[k]])), [f.dataset.f]: f.dataset.fv })); return; }
+    const x = e.target.closest(".fchip .xx"); if (x) { const k = x.closest(".fchip").dataset.k; go(vlink({ ...Object.fromEntries(activeF().filter(([y]) => y !== k).map(([y]) => [y, q[y]])) })); return; }
+    const cb = e.target.closest(".fchip .b"); if (cb) { openFM(cb.closest(".fchip"), cb.closest(".fchip").dataset.k); return; }
+    const ad = e.target.closest("#addf"); if (ad) { FM ? closeFM() : openFM(ad); return; }
+    if (e.target.closest("#lmore")) { loadMore(); return; }
+    if (FM && !FM.contains(e.target)) closeFM();
+  }, true);
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && FM) { closeFM(); const a = $("#addf"); if (a) a.focus(); } });
+
+  // ── Sites: one card per site with its own chart (the console's Sites view) ─────────────────────
+  function bars(vals, c, o = {}) {
+    const w = 600, h = 64, n = vals.length, mx = Math.max(1, ...vals.map((x) => x || 0)), bw = (w / n) * 0.64;
+    return `<svg class="viz" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${vals.map((v, i) => {
+      const x = (((i + 0.18) * w) / n).toFixed(1), fut = o.upto != null && i > o.upto;
+      if (fut || !v) return `<rect x="${x}" y="${h - 1}" width="${bw.toFixed(1)}" height="1" fill="${fut ? "#ffffff0a" : "#ffffff1a"}"/>`;
+      const bh = Math.max(2, (v / mx) * h);
+      return `<rect class="data" x="${x}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="${c}"/><rect x="${x}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="url(#bdepth)"/>`;
+    }).join("")}</svg>`;
+  }
+  function pcard({ go, c, name, url, big, unit, delta, approx, chart, axis, facts, nw }) {
+    return `<div class="card pc rv" data-go="${esc(go)}"><div class="ph">${mark(url)}<span>${esc(name)}</span>${nw ? `<span class="newdot" title="${fmt(nw)} new since you looked"></span>` : ""}<a class="dom" href="https://${esc(url)}" target="_blank" rel="noopener">${esc(url)} ↗</a></div>
+      <div class="pn"><span class="big">${big}</span><span class="unit">${unit}</span>${delta != null ? `<span class="pill ${delta >= 0 ? "up" : "down"}"${approx ? ` title="Estimated: Cloudflare sampled part of it"` : ""}>${approx ? "~" : ""}${delta >= 0 ? "+" : ""}${delta}%</span>` : ""}</div>
+      <div class="pchart">${chart}<div class="axis">${axis.map((a) => `<span>${esc(a)}</span>`).join("")}</div></div>
+      <div class="facts">${facts.map(([l, x]) => `<div><span>${l}</span><b>${x}</b></div>`).join("")}</div></div>`;
+  }
+  function sitesView(v) {
+    const r = v.range, day = r.kind === "day", nowH = v.hours ? v.hours.now : 23;
+    const all = v.sites || [];
+    const live = all.filter((s) => s.visits).sort((a, b) => b.visits - a.visits), quiet = all.filter((s) => !s.visits);
+    const tot = live.reduce((a, s) => a + s.visits, 0);
+    const ds = [];
+    for (let d = r.first; d <= r.last; d = dayAdd(d, 1)) ds.push(d);
+    const axis = day ? ["00:00", "12:00", "24:00"] : [nice(ds[0]), nice(ds[Math.floor(ds.length / 2)]), r.includesNow ? "Today" : nice(ds[ds.length - 1])];
+    const pages = (v.boards && v.boards.pages) || [];
+    const card = (s) => {
+      const noHours = day && !v.siteHours; // no usable hourly snapshot: say so, never draw 24 zeros
+      const vals = day ? ((v.siteHours && v.siteHours[s.site]) || Array(24).fill(0)).map((x) => x || 0) : ds.map((d) => (s.series && s.series[d] ? s.series[d].visits : 0));
+      const tp = (v.boards && v.boards.top && v.boards.top[s.site]) ? { path: v.boards.top[s.site] } : pages.find((x) => x.site === s.site);
+      return pcard({
+        go: siteLink(s.site), c: color(s.site), name: s.site, nw: newSince(v, s.site), url: s.site, big: fmt(s.visits), unit: s.visits === 1 ? "visit" : "visits",
+        delta: s.prev && s.prev.visits ? pct(s.visits, s.prev.visits) : null, approx: !!(v.sampled || v.prevSampled),
+        chart: noHours ? `<p class="empty">Couldn’t load the hours just now.</p>` : bars(vals, color(s.site), day && r.includesNow ? { upto: nowH } : {}), axis,
+        facts: [["People", `<span>${s.sampled || s.peopleGap ? "about " : ""}${fmt(s.people)}</span>`], ["Page views", `<span>${fmt(s.views)}</span>`], ["Top page", tp ? `<span>${esc(tp.path)}</span>` : "–"], ["Last page view", `<span>${s.last ? esc(ago(s.last)) : "–"}</span>`]],
+      });
+    };
+    const rlow = r.label.toLowerCase();
+    if (!v.sites) return `<div class="bhead"><div><h1>Sites</h1><p class="built">Couldn’t read the site totals just now · ${esc(rlow)}</p></div></div>`;
+    return `<div class="bhead"><div><h1>Sites</h1><p class="built">${fmt(tot)} visits across ${live.length} of ${all.length} ${all.length === 1 ? "site" : "sites"} · ${esc(rlow)}</p></div></div>
+      ${live.length ? `<section class="grid2">${live.map(card).join("")}</section>` : ""}
+      ${quiet.length ? `<section class="card board rv${live.length ? " mt" : ""}"><div class="hd">Quiet ${day ? (r.includesNow ? "today" : "that day") : "in this range"}<span>${quiet.length} ${quiet.length === 1 ? "site" : "sites"}, no visits</span></div>${quiet.map((s) => `<div class="qrow" data-go="${esc(siteLink(s.site))}">${mark(s.site, "sm")}<span>${esc(s.site)}</span><span class="r">${s.tests ? "Test received" : r.includesNow ? "Waiting for the first visit" : "No visits"}</span></div>`).join("")}</section>` : ""}`;
+  }
+
+  // ── Empty states ─────────────────────────────────────────────────────────────────────────────
+  // Empty screens (setup, waiting for the first visit, nothing in range): one card with the next
+  // step beside the dot map, the viewer's own country glowing on it (picked over a ghost screen and a
+  // labelled layout: cleaner).
+  function emptyKind(v) { // "setup" | "fresh" | "range" | ""
+    if (v.all && !v.all.length) return "setup";
+    const t = v.total, r = v.range;
+    if (!t || t.views !== 0 || v.site) return "";
+    if (v.partAt && v.partAt.total && v.partAt.total !== v.at) return ""; // an old zero standing in never proves an empty range
+    if (!r.includesNow) return "range";
+    const S = v.sites || [];
+    const never = S.length && Array.isArray(v.series) && S.every((s) => s.views === 0 && !s.last && !Object.values(s.series || {}).some((d) => d.views || d.visits)); // nothing in the 14 days the daily read covers
+    // The waiting screen only proves the line works. Your own visit or a test proves it, so from then
+    // on the console opens on Home, whose site cards say the visit arrived and wasn't counted.
+    const proven = S.some((s) => s.mine > 0 || s.tests > 0) || Object.keys(tested).length > 0;
+    return never && !proven ? "fresh" : "";
+  }
+  function emptyMsg(kind, v) {
+    const r = v.range;
+    if (kind === "setup") return { h: "Add your first site", p: "Waggle is running. Tell it which sites to count, then add one line to them.", body: firstSteps(v) };
+    if (kind === "fresh") {
+      const W = v.sites || [];
+      const nT = W.filter((s) => s.tests > 0 || s.mine > 0).length;
+      return {
+        h: W.length === 1 ? `Waiting for ${esc(W[0].site).replace(/-/g, "\u2011")}’s first visit` : `Waiting for the first visit on ${W.length} sites`,
+        p: nT ? (W.some((s) => s.mine > 0)
+          ? `Your own visit arrived${W.length > 1 ? ` on ${nT === W.length ? "every site" : nT + " of " + W.length + " sites"}` : ""}, so the line works. Visits from anyone else show here about a minute after they land.`
+          : `Waggle received test visits for ${nT === W.length ? "every site" : nT + " of " + W.length}, so counting works. Once the line is on your pages, real visits show here about a minute after they land.`) : "Add this line to every page, just before </head>. Real visits show here about a minute after they land; localhost and preview addresses don’t count.",
+        body: `<div class="code"><code>${esc(snippet(v))}</code><button class="btn" data-copy="${esc(snippet(v))}">Copy</button></div>
+          <div class="es-sites">${W.map((s) => `<div class="es-site">${mark(s.site, "sm")}<span>${esc(s.site)}</span><span class="r">${s.mine > 0 ? "Your visit arrived" : s.tests > 0 ? "Test received" : tested_(s) ? "Test sent" : "Waiting"}</span><button class="btn" data-test="${esc(s.site)}">Send a test visit</button></div>`).join("")}</div>
+          <p class="note es-more">${v.leaveMeOut ? `Visits from this network are yours, so they’re left out of the counts (<a href="${esc(link({ ...q, v: "settings", site: "" }))}" data-nav>Settings</a>).` : `Your own visits count too (<a href="${esc(link({ ...q, v: "settings", site: "" }))}" data-nav>Settings</a>).`}</p>`,
+      };
+    }
+    const pt = v.prevTotal;
+    const before = pt && pt.visits ? `The ${r.kind === "day" ? "day" : "stretch"} before had ${fmt(pt.visits)} ${pt.visits === 1 ? "visit" : "visits"}.` : "Waggle may not have been counting yet, or the sites were quiet.";
+    return {
+      h: `Nothing in ${esc(r.kind === "day" ? nice(r.to) : r.label)}`,
+      p: `No page views landed in this range. ${before}`,
+      body: `<div class="acts">${r.prev ? `<a class="btn" href="${esc(link({ ...q, r: r.kind, to: r.prev }))}" data-nav>‹ Earlier</a>` : ""}${r.next ? `<a class="btn" href="${esc(link({ ...q, r: r.kind, to: r.next }))}" data-nav>Later ›</a>` : ""}<a class="btn" href="${esc(link({ ...q, r: "day", to: "" }))}" data-nav>Back to today</a></div>`,
+    };
+  }
+  const tested_ = (s) => !!tested[s.site];
+  function emptyScreen(kind, v) {
+    const m = emptyMsg(kind, v);
+    const card = `<div class="es-card"><h3>${m.h}</h3><p>${esc(m.p)}</p>${m.body}</div>`;
+    {
+      const here = v.here || "";
+      const cap = kind === "range" ? "Countries light up as visits land." : "Each country lights up when its first visit lands.";
+      return `<div class="es"><section class="card es-map"><div class="es-side">${card}</div><div class="es-world"><svg id="es-map-slot" data-here="${kind !== "range" ? esc(here) : ""}"></svg><p class="es-cap">${cap}</p></div></section></div>`;
+    }
+  }
+  function drawEmpty() {
+    const el = document.getElementById("es-map-slot"); if (!el) return;
+    const here = el.dataset.here || "";
+    paintMap([], "es-map-slot", here);
+    const cap = document.querySelector(".es-cap");
+    if (cap && here && WORLD && countryDots()[here]) cap.innerHTML = `<span class="es-you"></span>That’s you, in ${esc(ctry(here))}. Each country lights up when its first visit lands.`; // only once the dot is drawn
+  }
+
+  const reasonText = (reason, scope) => ({
+    token: "Add the optional Cloudflare read token to show this.",
+    scope: `The token needs ${scope} permission.`,
+    account: "The console doesn’t have a Cloudflare account configured.",
+    bindings: "Update Waggle to connect the KV usage meter.",
+    partial: "Cloudflare returned only part of the data.",
+    unavailable: "Cloudflare couldn’t load this right now.",
+  })[reason] || "";
+  let DEPLOYS;
+  const deployKey = (v) => JSON.stringify([q.demo, v.all]);
+  function loadDeploys(v) {
+    const key = deployKey(v);
+    if (DEPLOYS?.key === key && (DEPLOYS.busy || Date.now() - DEPLOYS.at < 300e3)) return;
+    const state = { key, busy: true, marks: [], reasons: {} };
+    DEPLOYS = state;
+    (async () => {
+      try {
+        let offset = 0;
+        // A large account can have more deployment histories than one Worker request can fetch.
+        do {
+          const r = await api("/api/deploys" + qs(q.demo == null ? {} : { demo: q.demo }, { offset }), {
+            cache: "default", signal: AbortSignal.timeout(28000),
+          });
+          if (!r.ok) throw 0;
+          const data = await r.json();
+          state.marks.push(...data.marks);
+          Object.assign(state.reasons, data.reasons);
+          offset = data.next;
+        } while (DEPLOYS === state && Number.isSafeInteger(offset) && offset > 0 && offset <= 800);
+      } catch { state.reasons.all = "unavailable"; }
+      state.busy = false;
+      state.at = Date.now();
+      if (DEPLOYS === state && last && deployKey(last) === key && ($("#hchart") || $("#funnel-chart"))) drawCharts(last);
+    })();
+  }
+  function drawCharts(v) {
+    if (funnel?.plot(v)) return;
+    const hc = document.getElementById("hchart");
+    heroArgs = null;
+    if (hc) {
+      const r = v.range, tz = v.timezone;
+      loadDeploys(v);
+      const { marks, reasons } = DEPLOYS;
+      const pins = (days, hourly) => marksFor(marks, v.site ? [v.site] : v.all || [], days, hourly, tz);
+      const pinOptions = { tz };
+      if (r.kind === "day" && v.hours) {
+        const hrs = v.hours.hours, n = v.hours.now;
+        const vals = hrs.map((x) => (x ? x.visits : 0)), prev = v.hoursPrev ? v.hoursPrev.hours.map((x) => (x ? x.visits : 0)) : null;
+        const [h0, m0] = lparts(v.at, tz);
+        pinOptions.pins = pins([r.to], true);
+        hero(hc, vals, prev, vals.map((_, i) => hh(i)), (i) => `${hh(i)} · ${fmt(vals[i])} visits`, (i) => `<b>${hh(i)}</b><div><span>${r.includesNow ? "Today" : nice(r.to)}</span><span>${fmt(vals[i])}</span></div>${prev ? `<div><span>${r.includesNow ? "Yesterday" : "Day before"}</span><span>${fmt(prev[i])}</span></div>` : ""}`, { ...pinOptions, upto: r.includesNow ? n : 23, now: r.includesNow ? h0 + m0 / 60 : null, partial: r.includesNow });
+      } else if (r.kind !== "day" && v.series) {
+        const ds = v.series.filter((d) => d.d >= r.first && d.d <= r.last);
+        const vals = ds.map((d) => d.visits);
+        pinOptions.pins = pins(ds.map((d) => d.d), false);
+        hero(hc, vals, null, ds.map((d) => nice(d.d)), (i) => `${nice(ds[i].d)} · ${fmt(vals[i])} visits`, (i) => `<b>${W[dayParse(ds[i].d).getUTCDay()]} ${nice(ds[i].d)}</b><div><span>People</span><span>${fmt(ds[i].people)}</span></div><div><span>Visits</span><span>${fmt(ds[i].visits)}</span></div><div><span>Page views</span><span>${fmt(ds[i].views)}</span></div>`, { ...pinOptions, partial: r.includesNow });
+      }
+      $("#deploy-key").hidden = !pinOptions.pins?.size;
+      const note = $("#deploy-note");
+      note.textContent = [
+        reasons.all && "Deploy pins. " + reasonText(reasons.all),
+        !reasons.all && reasons.worker && "Worker deploys. " + reasonText(reasons.worker, "Workers Metadata Read-Only"),
+        !reasons.all && reasons.pages && "Pages deploys. " + reasonText(reasons.pages, "Pages Metadata Read"),
+        r.kind !== "day" && marks.length > 0 && "Daily deploy pins use your current timezone. Visits keep the day they were counted.",
+      ].filter(Boolean).join(" ");
+      note.hidden = !note.textContent;
+    }
+    paintMap(v.visits ? visitCountries(v) : v.boards && v.boards.countries ? v.boards.countries.map((x) => [x.key, x.visits]) : []);
+    drawEmpty();
+  }
+
+  const fActive = (o = q) => o.v === "funnels";
+  const fURL = (change) => link({ ...q, v: "funnels", site: "", fid: "", fdrop: "", ...change });
+  let funnel;
+  async function loadFunnelViews() {
+    if (funnel) return;
+    const { funnelViews } = await import("/funnel-views.js");
+    funnel ||= funnelViews({
+      get query() { return q; },
+      get last() { return last; },
+      get failed() { return failed; },
+      get deploys() { return DEPLOYS; },
+      pause: () => clearTimeout(timer),
+    }, {
+      $, app, api, at, backHeader, cache, cap, ctry,
+      dk, esc, fURL, fmt, go, link, LFK, loadDeploys, mark, marksFor,
+      nice, NOF, plural, qs, rangeBar, rememberFunnelScope, reqMode, retryBtn, rows,
+      schedule, setDock, showToast, sizes, source, X,
+    });
+  }
+
+  function render(v) {
+    if (!PLAYED && !PLAYING) { PLAYING = true; setTimeout(() => { PLAYED = true; document.documentElement.classList.add("still"); }, 1600); } // reveals play once per page load
+    if (q.v === "settings") return paintSettings();
+    if (q.v === "usage") return paintUsage();
+    if (fActive() && funnel) {
+      funnel.render(v);
+      askAfterPaint(false);
+      return;
+    }
+    if (q.fdrop && funnel?.visit) {
+      backHeader(["Funnels", funnel.visit.back], v); $("#range").innerHTML = "";
+      setDock("visits"); app.innerHTML = visitsView(v); askAfterPaint(false);
+      return;
+    }
+    backHeader(v.site ? ["Sites", link({ ...q, site: "", v: "sites" })] : null, v);
+    rangeBar(v);
+    const ek0 = emptyKind(v);
+    document.body.classList.toggle("es-empty", ek0 === "setup" || ek0 === "fresh"); // nothing counted yet: no range to pick
+    const err = banner(v);
+    setDock(v.site || q.v === "sites" ? "sites" : q.v === "visits" ? "visits" : "home");
+    if (v.all && !v.all.length) { $("#range").innerHTML = ""; app.innerHTML = `${err}${emptyScreen("setup", v)}`; return; } // nothing to pick a range for
+    const view = v.site ? "sites" : v.visits ? "visits" : q.v === "sites" ? "sites" : "home";
+    app.innerHTML = `${err}${v.site ? siteView(v) : v.visits ? visitsView(v) : view === "sites" ? sitesView(v) : home(v)}${v.demo != null ? `<p class="built">Demo data, generated.</p>` : ""}`;
+    if (v.searchConsole && v.site) loadSearch(v.site, v.all);
+    askAfterPaint(v.ask === true);
+  }
+  // Detail pages put a × back where the mark and greeting sit (the console's header).
+  function backHeader(back, v) {
+    const h = $(".hello");
+    h.classList.toggle("back", !!back);
+    h.href = back ? back[1] : link({ ...q, site: "", v: "" });
+    $("#hello").textContent = back ? back[0] : v.timezone ? greet(v) : "Waggle";
+    if (back) h.setAttribute("aria-label", "Back to " + back[0]); else h.removeAttribute("aria-label");
+    $("#hx").hidden = !back; h.querySelector(".mark").style.display = back ? "none" : "";
+  }
+  function setDock(view) {
+    const nof = Object.fromEntries(LFK.map(([k]) => [k, ""]));
+    $("#dfunnels").href = fURL(NOF);
+    $("#dhome").href = link({ ...q, ...nof, v: "", site: "" }); $("#dsites").href = link({ ...q, ...nof, v: "sites", site: "" }); $("#dvisits").href = link({ ...q, v: "visits", site: "" }); $("#dsettings").href = link({ ...q, ...nof, v: "settings", site: "" });
+    for (const d of document.querySelectorAll(".dock .d")) d.classList.toggle("on", d.dataset.v === view);
+  }
+
+  function sizes(root = document, charts = true) {
+    for (const el of root.querySelectorAll("[data-go]:not([tabindex])")) { el.tabIndex = 0; el.setAttribute("role", "link"); }
+    for (const el of root.querySelectorAll("[data-h]")) {
+      el.style.height = el.dataset.h + "%";
+      if (el.closest(".funnel-bar")) el.style.setProperty("--width", el.dataset.h + "%");
+    }
+    for (const el of root.querySelectorAll("[data-w]")) el.style.width = el.dataset.w + "%";
+    for (const el of root.querySelectorAll("[data-p]")) el.style.setProperty("--p", el.dataset.p);
+    for (const el of root.querySelectorAll("[data-q]")) el.style.setProperty("--q", el.dataset.q);
+    for (const el of root.querySelectorAll("[data-n]")) el.style.setProperty("--n", el.dataset.n);
+    for (const el of root.querySelectorAll("[data-flex]")) el.style.flex = el.dataset.flex;
+    for (const el of root.querySelectorAll("[data-c]")) { el.style.setProperty("--c", el.dataset.c); if (el.matches(".sw, .share i")) el.style.background = el.dataset.c; }
+    for (const el of root.querySelectorAll(".hello .mark path[data-d]")) { el.style.setProperty("--d", el.dataset.d); el.style.setProperty("--r", el.dataset.r); }
+    if (charts && last && !last.failedOnly) drawCharts(last);
+  }
+
+  function setUpd(text) { const u = document.getElementById("upd"); if (u) u.textContent = text; }
+  function stamp() {
+    $("#refresh").hidden = !!q.fdrop || !last || last.failedOnly || !last.range.includesNow || !(last.all || []).length;
+  }
+
+  const SEEN_KEY = "waggle-seen" + (q.demo != null ? "-demo" : ""); // live and demo never share a baseline
+  const seen = { get: () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || "null"); } catch { return null; } }, set: (v) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(v)); } catch {} } };
+  let PREV = seen.get(), SHOWN = null;
+  const isLiveToday = (v) => v && v.range && v.range.kind === "day" && v.range.includesNow && !v.site && Array.isArray(v.sites) && v.total;
+  function markShown(v) { if (!isLiveToday(v) || document.visibilityState !== "visible") return; const m = {}, same = SHOWN && SHOWN.d === v.range.to; for (const s of v.sites) m[s.site] = Math.max(s.visits, same ? SHOWN.v[s.site] || 0 : 0); SHOWN = { t: Date.now(), d: v.range.to, k: v.demo, v: m }; }
+  function snapshot() { if (!SHOWN) return; const cur = seen.get(); if (cur && cur.t >= SHOWN.t) return; seen.set(SHOWN); }
+  const prevOk = (v) => PREV && isLiveToday(v) && PREV.d === v.range.to && PREV.k === v.demo && Date.now() - PREV.t >= 6e4;
+  const newSince = (v, site) => (prevOk(v) ? Math.max(0, ((v.sites.find((x) => x.site === site) || {}).visits || 0) - (PREV.v[site] || 0)) : 0);
+  function sinceLine(v) {
+    if (!prevOk(v)) return "";
+    const nv = v.sites.reduce((a, s) => a + Math.max(0, s.visits - (PREV.v[s.site] || 0)), 0), at = clock(new Date(PREV.t).toISOString(), v.timezone);
+    return `<div class="since${nv ? " has" : ""}"><i></i>${nv ? `+${fmt(nv)} ${nv === 1 ? "visit" : "visits"} since you looked at ${at}` : `Nothing new since ${at}`}</div>`;
+  }
+  addEventListener("pagehide", snapshot);
+  const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} } };
+  let reauth = false;
+
+  // ── Reads: one scheduler, one budget ────────────────────────────────────────────────────────
+  // A full screen costs up to 9 reads, the light check 1. Everything that fetches
+  // (timer, Refresh, range changes, coming back to the tab, a test visit) goes through load(), which
+  // never spends more than BUDGET reads in any rolling hour. A screen that's still running refreshes
+  // on a timer. Past funnel ranges can still receive later events.
+  const BUDGET = 60, LIGHT = 1, FULL_EVERY = 600e3, LIGHT_EVERY = 30e3, WAIT_WINDOW = 300e3;
+  // The ledger lives in localStorage, so every tab and every reload in this browser shares one budget.
+  const LEDGER = "waggle-reads";
+  let mem = [];
+  const ledger = () => { try { const x = JSON.parse(localStorage.getItem(LEDGER) || "[]"); return Array.isArray(x) ? x : []; } catch { return mem; } };
+  const save = (x) => { mem = x; try { localStorage.setItem(LEDGER, JSON.stringify(x)); } catch {} };
+  // A read exactly an hour old no longer counts. Update reservations under the shared tab lock.
+  const live = () => { const cut = Date.now() - 3600e3; return ledger().filter((e) => Array.isArray(e) && e[0] > cut); };
+  const used = () => live().reduce((n, e) => n + (+e[1] || 0), 0);
+  const canSpend = (n) => used() + n <= BUDGET;
+  const withLedger = async (update) => {
+    try { if (navigator.locks) return await navigator.locks.request(LEDGER, update); } catch {}
+    return update();
+  };
+  // `still` is checked inside the lock. A cancelled request spends nothing.
+  const reserve = (n, still) => withLedger(() => {
+    if (still && !still()) return null;
+    const entries = live();
+    if (entries.reduce((sum, e) => sum + (+e[1] || 0), 0) + n > BUDGET) return false;
+    const id = crypto.randomUUID();
+    entries.push([Date.now(), n, id]);
+    save(entries);
+    return id;
+  });
+  const settle = (id, reads, reserved) => {
+    if (!Number.isInteger(reads) || reads < 0 || reads === reserved) return;
+    return withLedger(() => {
+      const entries = live();
+      const entry = entries.find((e) => e[2] === id);
+      if (entry) { entry[1] = reads; save(entries); }
+    });
+  };
+  // What a request will cost, priced from the exact query it sends (same allowlist as the server).
+  const KINDS = ["day", "7d", "30d", "90d", "month"];
+  const isDemo = (o) => o.demo != null;
+  function plan(o = q, light = false) {
+    if (isDemo(o)) return 0;
+    if (light) return LIGHT;
+    if (["visits", "funnels"].includes(o.v)) return 2;
+    const sites = allSites();
+    const fallback = sites.length === 1 || sites.includes(o.site) ? 0 : 1;
+    return (KINDS.includes(o.r) && o.r !== "day" ? 7 : 8) + fallback;
+  }
+  const nextRoom = (n) => { // when the rolling hour has room for n more reads
+    let u = used(); if (u + n <= BUDGET) return Date.now();
+    for (const [t, c] of live().sort((a, b) => a[0] - b[0])) { u -= c; if (u + n <= BUDGET) return t + 3600e3; }
+    return Date.now() + 3600e3;
+  };
+  let lastFull = 0;
+
+  // Reuse recent reads. Dated funnel events can arrive after the selected range ends.
+  const cache = new Map(); // query string → { v, at }
+  const fresh = (e) => e && ("funnel" in e.v
+    ? sameDay(e.v) && Date.now() - e.at < FULL_EVERY
+    : !e.v.range.includesNow || Date.now() - e.at < FULL_EVERY);
+
+  const NOF = { fs: "", fp: "", fr: "", fc: "", fd: "", fk: "" };
+  const funnelScope = new Map();
+  const reqMode = (o) => o.demo ?? "";
+  const rememberFunnelScope = (mode, { all, funnels, demo }) => funnelScope.set(mode, { all, funnels, demo });
+  const previewSite = (o) => o.v === "funnels" && funnel?.draft && o.fid === funnel.draft.id ? funnel.draft.site : "";
+  function funnelSite(o) {
+    const scope = funnelScope.get(reqMode(o));
+    const list = scope && funnel ? funnel.list(scope) : [];
+    const site = !scope || scope.all.includes(o.site) ? o.site : "";
+    return previewSite(o) || list.find((f) => f.id === o.fid)?.site || (!o.fid ? site || list[0]?.site || scope?.all[0] : "");
+  }
+  const funnelKey = (o, site) => qs({ ...o, ...NOF, site, fid: "", newf: "", fdrop: "" });
+  function dk(o, x) {
+    if (o.v === "funnels") {
+      const site = funnelSite(o);
+      return site ? funnelKey(o, site) : qs({ ...o, ...NOF, newf: "", fdrop: "" }, x);
+    }
+    return qs(o.v === "visits" ? o : { ...o, ...NOF, v: "", fid: "", newf: "", fdrop: "" }, x);
+  } // Home and Sites share one payload; Visits has its own
+  const sameView = (a, b) => a && b && a.key === b.key;
+  // A failed read keeps this screen's own numbers only: in memory if they are still today's, else this
+  // browser's saved ones; never another screen's, never yesterday's under "Today".
+  const usable = (v) => v && !v.failedOnly && v.range && (v.total != null || v.visits || "funnel" in v) && (!v.range.includesNow || sameDay(v)); // a Visits feed has rows, no total
+  function standIn(req, here) {
+    if (lastHere === here && usable(last)) return;
+    last = fActive(req) && usable(cache.get(here)?.v) ? cache.get(here).v : lastGood.get(req); lastHere = last ? here : null;
+  }
+  let testUntil = 0; // after "Send a test visit", quick checks run for 3 minutes even outside the waiting window
+  const waitingNow = () => last && last.range.includesNow && last.sites && last.sites.some((s) => s.views === 0) && (Date.now() - opened < WAIT_WINDOW || Date.now() < testUntil);
+
+  async function load(kind) {
+    if (q.v === "settings") { if (kind !== "light") loadSettings(); return; } // no stats on this screen
+    if (q.v === "usage") { if (kind !== "light") loadUsage(); return; }
+    if (busy) { if (kind !== "light") pending = true; return; } // the newest destination wins when the current read ends
+    if (q.fdrop) {
+      if (funnel?.visit?.key === qs({ ...q, ...NOF })) {
+        last = funnel.visitView(); lastHere = dk(q); failed = false;
+      } else {
+        last = lastHere = null; failed = "funnel-selection";
+      }
+      paint();
+      return;
+    }
+    const req = { ...q }; // this load's destination, fixed for its whole life
+    const here = dk(req);
+    const preview = previewSite(req) || (isDemo(req) ? funnelSite(req) : "");
+    const path = req.v === "funnels" ? qs({ ...req, ...NOF, newf: "" }, preview ? { previewSite: preview } : null)
+      : dk(req, kind === "light" ? { light: 1 } : null);
+    const hit = cache.get(here);
+    if (kind !== "light" && fresh(hit)) {
+      last = req.v === "funnels" ? { ...hit.v, funnels: funnelScope.get(reqMode(req))?.funnels || hit.v.funnels } : hit.v;
+      lastHere = here; lastFull = hit.at; failed = false;
+      paint(); noteFallback();
+      return schedule();
+    }
+    const cost = plan(req, kind === "light");
+    busy = true;
+    const ok = await reserve(cost);
+    if (dk(q) !== here) { if (ok) await settle(ok, 0, cost); busy = false; pending = false; lastFull = 0; return load("full"); } // moved on while waiting
+    if (!ok) {
+      busy = false;
+      if (kind !== "light") { failed = "budget"; standIn(req, here); paint(); noteFallback(); } // never another screen's numbers here; this one's last ones if this browser has them
+      return schedule();
+    }
+    const dim = kind !== "light" && (navigating || !last);
+    navigating = false;
+    if (dim) document.body.classList.add("moving"); // moving to another screen: the old one steps back
+    if (kind !== "light") document.body.classList.add("loading"); // the header comb sweeps while numbers load
+    if (kind !== "light") lastFull = Date.now();
+    const ac = new AbortController();
+    let stop;
+    const deadline = new Promise((_, reject) => {
+      stop = setTimeout(() => { ac.abort(); reject(ac.signal.reason); }, 15e3);
+    });
+    const withinDeadline = (work) => Promise.race([work, deadline]);
+    const slow = setTimeout(() => { setUpd("Still loading…"); document.body.classList.add("slow"); }, 3000);
+    let firstVisit = false, stale = false;
+    try {
+      const r = await withinDeadline(api("/api/view" + path, { signal: ac.signal }));
+      stale = dk(q) !== here; // the person moved on while this was loading: drop it
+      if (r.type === "opaqueredirect" || r.status === 401 || r.status === 403) {
+        // The Access session ran out: reload once to sign in again, then offer a button.
+        if (stale) throw 0;
+        if (!store.get("waggle-reauth") && !reauth) { reauth = true; store.set("waggle-reauth", "1"); location.reload(); }
+        failed = "auth";
+      } else {
+        const v = await withinDeadline(r.json());
+        await settle(ok, v.reads, cost);
+        if (dk(q) !== here) { stale = true; throw 0; }
+        if (fActive(req)) {
+          await withinDeadline(loadFunnelViews());
+          if (dk(q) !== here) { stale = true; throw 0; }
+          if (!v.error) await withinDeadline(funnel.loadMath());
+          if (dk(q) !== here) { stale = true; throw 0; }
+        }
+        if (v.error && last && (v.key !== last.key || !usable(last))) last = null; // another screen or a new day: never show the old one as this one
+        if (v.error === "filter") { failed = "filter"; last = null; }
+        else if (v.error && fActive(req)) { failed = true; standIn(req, here); if (!last) last = { ...v, failedOnly: true }; }
+        else if (v.error) {
+          failed = navigator.onLine === false ? "offline" : true; if (Array.isArray(v.all)) failAll = v.all;
+          if (!last && !v.visits) { last = lastGood.get(req, v.key); if (last) lastHere = here; } // this screen's last numbers, from an earlier visit
+          if (!last && v.range) last = { ...v, total: null, sites: null, boards: null, latest: null, failedOnly: true };
+        }
+        else if (fActive(req)) {
+          failed = false;
+          rememberFunnelScope(reqMode(req), v);
+          last = v; lastHere = dk(q);
+          cache.set(v.chosen ? funnelKey(req, v.chosen) : here, { v, at: Date.now() });
+          const entries = [...cache].filter(([k]) => /[?&]v=funnels(?:&|$)/.test(k));
+          if (entries.length > 8) cache.delete(entries.reduce((old, x) => x[1].at < old[1].at ? x : old)[0]);
+          store.set("waggle-reauth", null);
+        }
+        else {
+          failed = false;
+          const keep = sameView(v, last) ? last : lastGood.get(req, v.key); // keep a failed part's last numbers, same screen only
+          const kat = (k) => (keep && keep.partAt && keep.partAt[k]) || (keep && keep.at);
+          v.partAt = { total: v.total == null && keep && keep.total != null ? kat("total") : v.at, boards: v.light ? (keep && keep.partAt && keep.partAt.boards && keep.partAt.boards !== keep.at ? keep.partAt.boards : v.at) // a light check never re-reads the boards on purpose, so it doesn't make them “old”; boards that were already old stay old
+            : v.boards == null && keep && keep.boards != null ? kat("boards") : v.at };
+          if (v.light && keep) { for (const k of ["series", "hours", "hoursPrev", "siteHours", "boards", "latest"]) v[k] = keep[k]; v.prevTotal = null; } // no half-fresh comparison
+          if (v.total == null) { v.total = keep ? keep.total : null; v.prevTotal = keep ? keep.prevTotal : null; v.sites = keep ? keep.sites : null; v.series = keep ? keep.series : null; }
+          let old = false; // any part standing in from older numbers marks the boards as old, so banner and toast speak
+          if (!v.light) for (const k of ["hours", "hoursPrev", "siteHours", "boards", "latest"]) if (v[k] == null && keep && keep[k] != null) { v[k] = keep[k]; old = true; }
+          if (v.boards && keep && keep.boards) for (const k of ["pages", "sources", "countries", "devices"]) if (v.boards[k] == null && keep.boards[k] != null) { v.boards[k] = keep.boards[k]; old = true; }
+          if (old && v.partAt.boards === v.at) v.partAt.boards = kat("boards");
+          firstVisit = !!(keep && keep.sites && v.sites && keep.sites.some((s) => s.views === 0 && (v.sites.find((x) => x.site === s.site) || {}).views > 0));
+          last = v;
+          lastHere = here;
+          sawVisit(v);
+          // Past screens are kept for good only when every part came back; otherwise they can be read again.
+          if (!v.light && (v.complete || v.range.includesNow)) cache.set(here, { v, at: Date.now() });
+          lastGood.set(req, v);
+          store.set("waggle-reauth", null);
+        }
+      }
+    } catch {
+      if (stale || dk(q) !== here) stale = true;
+      else { failed = navigator.onLine === false ? "offline" : true; standIn(req, here); }
+    }
+    finally { clearTimeout(stop); clearTimeout(slow); busy = false; document.body.classList.remove("loading", "slow", "moving"); }
+    if (failed) { failedAt = Date.now(); if (lastHere !== here && !stale) last = null; } // never another screen's numbers under this address
+    if (stale || pending) { pending = false; lastFull = 0; return load("full"); }
+    paint();
+    noteFallback();
+    if (firstVisit && kind === "light") lastFull = 0; // the first visit to a waiting site brings the boards up to date
+    schedule();
+  }
+
+  // ── Settings (?v=settings), two columns ─────────────────────────────────────────────────────
+  // Each section: its name and note in a left column, values and controls in a quiet card on the
+  // right; spacing separates sections. Sites carry this browser's state per row. Settings cost no
+  // reads; Health costs 2 through the same hourly budget. Health paints into its own slots, so a
+  // field being typed in is never redrawn under the cursor.
+  let ME = null; // Your own visits: the networks marked as yours ({ nets, here, relay }), loaded with the settings
+  let SET = null, SETERR = "", SETMSG = null, SETBUSY = false, HL = null, HLAT = 0, HLWAIT = 0, HLBUSY = false, HLGEN = 0, HLT = 0, RMARM = "", RMT = 0;
+  const DQ = () => (q.demo != null ? "?demo=" + encodeURIComponent(q.demo) + (q.ask === "0" ? "&ask=0" : "") + (q.search === "1" ? "&search=1" : "") : "");
+
+  let USAGE, usageBusy = false, usageAt = 0, usageStatus = {}, usageMidnight = 0;
+  const utcDay = () => new Date().toISOString().slice(0, 10);
+  async function loadUsage(force = false) {
+    if (usageBusy) return paintUsage();
+    if (!force && !usageStatus.auth && USAGE?.day === utcDay() && Date.now() - usageAt < 120e3) return paintUsage();
+    usageStatus = {};
+    usageBusy = true; paintUsage();
+    try {
+      if (!(await reserve(q.demo == null ? 2 : 0))) usageStatus = { wait: nextRoom(2) };
+      else {
+        const r = await api("/api/usage" + DQ(), { cache: "default", signal: AbortSignal.timeout(15000) });
+        if (r.type === "opaqueredirect" || r.status === 401 || r.status === 403) { USAGE = null; usageStatus = { auth: true }; }
+        else if (!r.ok) throw 0;
+        else { USAGE = await r.json(); usageAt = Date.now(); }
+      }
+    } catch { usageStatus = { error: true }; }
+    usageBusy = false;
+    paintUsage();
+  }
+  function paintUsage() {
+    if (q.v !== "usage") return;
+    setDock("settings"); backHeader(["Settings", link({ ...q, site: "", v: "settings" })], {});
+    document.body.classList.add("es-empty");
+    $("#range").innerHTML = ""; $("#refresh").hidden = true;
+    askAfterPaint(false);
+    clearTimeout(usageMidnight);
+    if (usageStatus.auth) { app.innerHTML = stateCard("auth"); return; }
+    const today = utcDay(), stale = USAGE?.day && USAGE.day !== today;
+    if (USAGE?.day && !stale) usageMidnight = setTimeout(paintUsage, Date.parse(dayAdd(today, 1)) - Date.now());
+    const meter = (name, value, limit) => {
+      if (value == null) return `<div class="kv"><span class="k">${name}</span><span class="v w">Couldn’t read this meter.</span></div>`;
+      const share = Math.min(100, Math.round(100 * value / limit));
+      return `<div class="kv"><span class="k">${name}</span><span class="v">About ${nf.format(value)} of ${nf.format(limit)}</span><div class="meter"><i data-w="${share}"></i></div></div>`;
+    };
+    const unavailable = (metric) => `<p class="empty">${esc(reasonText(metric.reason, "Account Analytics Read"))}</p>`;
+    const card = (name, note, body) => board(name, note, `<div class="grp">${body}</div>`);
+    const count = USAGE?.day ? `<section class="grid2 mt usage-meters">
+      ${card("Analytics Engine", "Daily allowance", meter("Reads", USAGE.reads, 10000) + meter("Writes", USAGE.writes, 100000))}
+      ${card("Workers", "Daily allowance", USAGE.workers.values ? meter("Requests", USAGE.workers.values.requests, 100000) : unavailable(USAGE.workers))}
+      ${card("Workers KV", "Daily allowance", USAGE.kv.values ? [
+        ["Reads", "read", 100000], ["Writes", "write", 1000], ["Deletes", "delete", 1000], ["Lists", "list", 1000],
+      ].map(([label, key, limit]) => meter(label, USAGE.kv.values[key], limit)).join("") : unavailable(USAGE.kv))}
+    </section>` : "";
+    const status = usageBusy ? "Checking…" : usageStatus.wait ? `Next read at ${esc(clock(new Date(usageStatus.wait).toISOString()))}.` :
+      usageStatus.error ? "Couldn’t load usage right now." : "Waggle’s share of the free allowances. The allowances reset at midnight UTC.";
+    const stamp = USAGE?.day ? `<p class="built">${stale ? "Stale snapshot" : "Snapshot"} · ${esc(USAGE.day)} UTC · Checked at ${new Date(usageAt).toISOString().slice(11, 16)} UTC</p>` : "";
+    app.innerHTML = `<div class="bhead"><div><h1>Usage</h1><p class="built">${status}</p>${stamp}</div>
+      <button class="btn" type="button" data-ucheck${usageBusy ? " disabled" : ""}>Check again</button></div>${count}`;
+    sizes();
+  }
+  const X = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+  async function getSet() {
+    try {
+      const r = await api("/api/settings" + DQ());
+      if (r.type === "opaqueredirect" || r.status === 401 || r.status === 403) return "auth";
+      if (!r.ok) throw 0;
+      SET = await r.json(); SETERR = "";
+      api("/api/me" + DQ()).then((x) => (x.ok ? x.json() : null)).then((j) => { ME = j; paintSettings(); }).catch(() => {}); // no reads, one KV read
+      return "ok";
+    } catch { SETERR = "Waggle couldn’t load your settings. Check your connection and try again."; return "err"; }
+  }
+  async function loadSettings() {
+    paintSettings();
+    const got = await getSet(); // always fresh on arrival: another tab may have changed them
+    if (got === "auth") { app.innerHTML = stateCard("auth"); return; }
+    paintSettings();
+    loadHealth(false);
+  }
+  async function loadHealth(force) {
+    if (q.v !== "settings" || HLBUSY) return;
+    if (!force && HL && !HL.err && Date.now() - HLAT < 120e3) return paintHealth();
+    const cost = q.demo != null ? 0 : 2;
+    HLBUSY = true; clearTimeout(HLT);
+    if (!(await reserve(cost))) {
+      HLBUSY = false; HLWAIT = nextRoom(cost);
+      HLT = setTimeout(() => loadHealth(true), Math.max(1000, HLWAIT - Date.now())); // retry when there's room
+      return paintHealth();
+    }
+    HLWAIT = 0; paintHealth();
+    const gen = HLGEN;
+    let got;
+    try {
+      const r = await api("/api/health" + DQ());
+      got = r.ok ? await r.json() : { err: true };
+    } catch { got = { err: true }; }
+    HLBUSY = false;
+    if (gen !== HLGEN) return loadHealth(true); // settings changed while this was out: its answer is old
+    HL = got; HLAT = Date.now();
+    paintHealth();
+  }
+
+  const seenOf = (s) => (HL && HL.seen ? HL.seen.find((x) => x.site === s) : null);
+  function siteStatus(s) { // → [text, dot colour]
+    if (!HL || (HLBUSY && !HL.seen)) return ["Checking…", "var(--track)"];
+    if (HL.err || !HL.seen) return ["Can’t check right now", "var(--track)"];
+    const x = seenOf(s);
+    const mine = x && x.mineToday ? ` · ${fmt(x.mineToday)} yours` : ""; // views left out as yours today (short: the status column is narrow)
+    if (x && x.last) return [ago(x.last) + mine, Date.now() - Date.parse(x.last) < 864e5 ? "var(--up)" : "var(--ter)"];
+    if (x && x.mineLast) return [`${ago(x.mineLast)} · only you`, "var(--ter)"];
+    if (x && x.testLast) return ["Test received", "var(--ter)"];
+    return ["No page view yet", "var(--down)"];
+  }
+  const tz_ = () => (SET && SET.settings.timezone) || undefined;
+  function healthCard() {
+    const row = (k, v, end = "", wrap = "") => `<div class="kv"><span class="k">${k}</span><span class="v${wrap}">${v}</span>${end}</div>`;
+    const used0 = used(), pctL = Math.min(100, Math.round((used0 / BUDGET) * 100));
+    const local = row("This browser, this hour", `${fmt(used0)} of ${BUDGET} reads`, `<div class="meter"><i data-w="${pctL}"></i></div>`);
+    if (!HL && HLWAIT) return row("Health check", `Waits for room in this hour’s reads, until ${esc(clock(new Date(HLWAIT).toISOString(), tz_()))}`) + local;
+    if (!HL) return row("Health check", "Checking…") + local;
+    if (HL.err) return row("Health check", `<span class="bad">Couldn’t check right now</span>`) + local;
+    const S = HL.seen || [], n = S.length, live = S.filter((x) => x.last && Date.now() - Date.parse(x.last) < 864e5).length;
+    const R = HL.reads, pct = R ? Math.min(100, Math.round((R.today / R.limit) * 100)) : 0;
+    return row("Counting", !HL.data ? `<span class="bad">Can’t read the data</span>` : !n ? "No sites yet" : `${live} of ${n} ${n === 1 ? "site" : "sites"} in the last 24 h`, `<i class="dot" data-c="${!HL.data || (n && !live) ? "var(--down)" : live === n ? "var(--up)" : "var(--ter)"}"></i>`)
+      + (HL.ask ? row("Ask today", HL.ask.today == null ? "Can’t read the count" : `${fmt(HL.ask.today)} of ${fmt(HL.ask.cap)} questions`, HL.ask.today == null ? "" : `<div class="meter"><i data-w="${Math.min(100, Math.round((HL.ask.today / HL.ask.cap) * 100))}"></i></div>`) : "")
+      + row("Search Console", `${SET?.settings.searchConsole ? "On." : "Off."} No Analytics reads. Up to ${fmt(HL.searchLimit)} queries per site.`, "", " t w")
+      + (HL.store == null ? "" : row("Settings store", HL.store ? "Reachable" : `<span class="bad">Not reachable</span> · counting goes on`, `<i class="dot" data-c="${HL.store ? "var(--up)" : "var(--down)"}"></i>`))
+      + row("Waggle’s reads today (UTC)", R ? `About ${nf.format(R.today)} of ${nf.format(R.limit)} free` : "Can’t read the meter", R ? `<div class="meter"><i data-w="${pct}"></i></div>` : "")
+      + local;
+  }
+  function healthNote() {
+    if (HLBUSY) return "Checking…";
+    const again = `<button class="lnk" type="button" data-hcheck>Check again</button>`;
+    if (HLWAIT) return `Next check at ${esc(clock(new Date(HLWAIT).toISOString(), tz_()))}.`;
+    if (HL && !HL.err && HLAT) return `Checked ${esc(clock(new Date(HLAT).toISOString(), tz_()))}. ${again}`;
+    return HL ? again : "";
+  }
+  function paintHealth() {
+    if (q.v !== "settings") return;
+    const box = document.getElementById("hbox"); if (box) box.innerHTML = healthCard();
+    const note = document.getElementById("hnote"); if (note) note.innerHTML = healthNote();
+    for (const el of document.querySelectorAll("[data-st]")) { const [t, c] = siteStatus(el.dataset.st); el.querySelector("span").textContent = t; el.querySelector("i").style.background = c; }
+    for (const el of document.querySelectorAll("#hbox [data-w]")) el.style.width = el.dataset.w + "%";
+    for (const el of document.querySelectorAll("#hbox [data-c]")) el.style.background = el.dataset.c;
+  }
+  const msg = (where) => (SETMSG && SETMSG.where === where ? `<p class="smsg${SETMSG.bad ? " bad" : ""}" role="status">${esc(SETMSG.text)}</p>` : "");
+  const zones = (() => { let z = []; try { z = Intl.supportedValuesOf("timeZone"); } catch {} return z; })();
+  function addForm(where, label = "Add site") {
+    return `<form class="sadd" data-add="${where}"><input class="field" name="site" placeholder="Add a site, like blog.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-label="Site address"${SETBUSY ? " disabled" : ""}><button class="btn" type="submit"${SETBUSY ? " disabled" : ""}>${label}</button></form>`;
+  }
+    const sec = (name, note, body, extra = "") => `<section class="fsec${extra}"><div class="flab"><h2>${name}</h2>${note}</div><div class="fbody">${body}</div></section>`;
+
+  function integrationSwitch(key, title, enabled, ready, missing) {
+    const seg = ready || enabled ? `<span class="seg" role="group" aria-label="${title}">${[false, true].map((on) =>
+      `<button type="button" data-integration="${key}" data-on="${Number(on)}" class="${on === enabled ? "on" : ""}" aria-pressed="${on === enabled}"${SETBUSY || (on && !ready) ? " disabled" : ""}>${on ? "On" : "Off"}</button>`).join("")}</span>` : "";
+    return `<div class="grp"><div class="kv"><span class="k">${title}</span><span class="v t w">${ready ? (enabled ? "On." : "Off.") : missing}</span>${seg}</div></div>${msg(key)}`;
+  }
+
+  function paintSettings() {
+    if (q.v !== "settings") return;
+    document.body.classList.add("es-empty"); // no range on this screen
+    setDock("settings"); backHeader(null, last || (SET ? { timezone: SET.settings.timezone, name: SET.settings.name } : {}));
+    $("#range").innerHTML = ""; $("#refresh").hidden = true;
+    if (SET) askAfterPaint(SET.settings.ask === true);
+    const head = `<div class="bhead fhead"><div><h1>Settings</h1><p class="built">${SET ? `Waggle ${esc(SET.v)} · signed in as ${esc(SET.me || "you")}` : "Loading…"}</p></div></div>`;
+    if (!SET) { app.innerHTML = SETERR ? `<div class="fset">${head}<section class="card state"><h3>Settings didn’t load</h3><p>${esc(SETERR)}</p><div class="acts"><button class="btn" type="button" data-sretry>Try again</button></div></section></div>` : `<div class="fset">${head}</div>`; return; }
+    const S = SET.settings, focus = document.activeElement && document.activeElement.name;
+    const rows = S.sites.map((s) => {
+      return `<div class="srow">${mark(s, "sm")}<span class="n"><span class="nm">${esc(s)}</span><span class="st" data-st="${esc(s)}"><i class="dot"></i><span></span></span></span>
+        <button class="x${RMARM === s ? " arm" : ""}" type="button" data-rm="${esc(s)}" aria-label="${RMARM === s ? "Confirm: remove " : "Remove "}${esc(s)}"${SETBUSY ? " disabled" : ""}>${RMARM === s ? "Remove" : X}</button></div>`;
+    }).join("");
+    const tzs = zones.includes(S.timezone) ? zones : [S.timezone, ...zones];
+    app.innerHTML = `<div class="fset">${head}
+      ${sec("Sites", `<p>The addresses people visit. Subdomains count too. Removing a site keeps what it counted.</p>`,
+        `${S.sites.length ? `<div class="colh" aria-hidden="true"><span></span><span>Site</span><span>Last page view</span><span></span></div>` : ""}
+        <div class="grp">${rows || `<p class="empty">No sites yet. Add the first one below.</p>`}${addForm("sites")}</div>${msg("sites")}`, " first")}
+      ${sec("You", `<p>Opening Waggle marks the network you’re on as yours for 7 days, on every site. Everyone else on that network (an office, a café) is left out too, so forget the ones you’ve left. On mobile data, open Waggle on the phone once too.</p><p>Days start at midnight in your timezone. A change applies from then on: days already counted keep the day they were counted on.</p>`,
+        `<form class="grp" data-prefs>
+          <label class="kv"><span class="k">Name</span><input class="field" name="name" maxlength="40" value="${esc(S.name)}" placeholder="Optional" autocomplete="off"${SETBUSY ? " disabled" : ""}></label>
+          <div class="kv"><span class="k">Your own visits</span><span class="v t">${!SET.meReady ? "Run npm run deploy once to switch this on" : S.leaveMeOut ? "Left out on the networks you open Waggle from" : "Counted like everyone’s"}</span><span class="seg" role="group" aria-label="Your own visits"><button type="button" data-lmo="1" class="${S.leaveMeOut ? "on" : ""}" aria-pressed="${S.leaveMeOut}"${SETBUSY || !SET.meReady ? " disabled" : ""}>Left out</button><button type="button" data-lmo="0" class="${S.leaveMeOut ? "" : "on"}" aria-pressed="${!S.leaveMeOut}"${SETBUSY || !SET.meReady ? " disabled" : ""}>Counted</button></span></div>
+          ${S.leaveMeOut && SET.meReady && ME && ME.nets ? `<div class="kv"><span class="k">Networks</span><span class="v t">${ME.relay ? "You’re on a shared relay (iCloud Private Relay or WARP), so this network isn’t marked. " : ""}${ME.nets.length ? `${fmt(ME.nets.length)} marked as yours${ME.here ? ", this one included" : ""}` : "None marked yet"}</span>${ME.nets.length > (ME.here ? 1 : 0) ? `<button class="btn" type="button" data-meforget${SETBUSY ? " disabled" : ""}>Forget the others</button>` : ""}</div>` : ""}
+          <label class="kv"><span class="k">Timezone</span><select class="field" name="timezone"${SETBUSY ? " disabled" : ""}>${tzs.map((z) => `<option${z === S.timezone ? " selected" : ""}>${esc(z)}</option>`).join("")}</select></label>
+        </form>${msg("prefs")}`)}
+      ${sec("Ask AI", `<p>Ask questions about your numbers in a side chat (⌘K). Answers come from Workers AI inside your Cloudflare account, from the numbers on screen; nothing leaves Cloudflare.</p>`,
+        `<div class="grp"><div class="kv"><span class="k">Ask AI</span><span class="v t">${S.ask ? (SET.aiReady ? "On: the Ask button sits beside the dock" : "On, but the AI binding is missing: run npm run deploy once") : "Off: no Ask button, nothing sent"}</span><span class="seg" role="group" aria-label="Ask AI"><button type="button" data-ask="0" class="${S.ask ? "" : "on"}" aria-pressed="${!S.ask}"${SETBUSY ? " disabled" : ""}>Off</button><button type="button" data-ask="1" class="${S.ask ? "on" : ""}" aria-pressed="${S.ask}"${SETBUSY ? " disabled" : ""}>On</button></span></div>
+        <div class="kv"><span class="k">Cost</span><span class="v t w">Free up to Cloudflare’s daily Workers AI allowance; capped at about ${fmt(S.askCap || 100)} questions a day</span></div></div>${msg("ask")}`)}
+      ${sec("Search Console", `<p>See what people searched for on Google before visiting each site. <a class="lnk" href="https://github.com/marele/waggle#search-console" target="_blank" rel="noopener">Connect your Google account ↗</a></p>`,
+        integrationSwitch("searchConsole", "Search Console", S.searchConsole, SET.searchReady, "Add your Google credentials to the console Worker."))}
+      ${sec("Agent access", `<p>Let your agent read your stats through MCP. The agent may send results to its model provider.</p>`,
+        `<div class="grp"><div class="kv"><span class="k">MCP</span><span class="v t">${S.mcp ? "On. Your agent needs an Access service token." : "Off. Agents can’t read your stats."}</span><span class="seg" role="group" aria-label="Agent access"><button type="button" data-mcp="0" class="${S.mcp ? "" : "on"}" aria-pressed="${!S.mcp}"${SETBUSY ? " disabled" : ""}>Off</button><button type="button" data-mcp="1" class="${S.mcp ? "on" : ""}" aria-pressed="${S.mcp}"${SETBUSY ? " disabled" : ""}>On</button></span></div></div>${msg("mcp")}`)}
+      ${sec("Sign-in", `<p>Cloudflare Access decides who can open Waggle. Anyone who can sign in to the console can change these settings.</p>`,
+        `<div class="grp"><div class="kv"><span class="k">Signed in as</span><span class="v">${esc(SET.me || "–")}</span><a class="btn" href="${esc(SET.access)}" target="_blank" rel="noopener">Manage in Cloudflare ↗</a></div></div>`)}
+      ${sec("Health", `<p id="hnote"></p><p><a class="lnk" data-nav href="${esc(link({ ...q, site: "", v: "usage" }))}">View Usage</a></p>`, `<div class="grp" id="hbox"></div>`)}
+      ${sec("Your install", `<p>Run these in your Waggle folder. Updates keep your settings and everything counted.</p>`,
+        `<div class="grp"><div class="kv"><span class="k">Update</span><code>npm run update</code><button class="lnk" type="button" data-copy="npm run update">Copy</button></div>
+        <div class="kv"><span class="k">Remove</span><code>npm run uninstall</code><button class="lnk" type="button" data-copy="npm run uninstall">Copy</button></div></div>`)}
+      ${sec("Privacy", `<p>What Waggle keeps.</p>`,
+        `<ul class="plist"><li>No cookies, no IDs, no stored IP addresses.</li><li>Per page view: site, page path, the site they came from, country, device type, browser, time.</li><li>People are a daily hash of a random salt, the IP, the browser and the site. The salt is deleted after about two days.</li><li>Waggle keeps stats in your Cloudflare account. If you turn on MCP, your agent can read them.</li><li>Cloudflare drops page views after about 90 days.</li></ul>`)}
+      ${q.demo != null ? `<p class="built">Demo data, generated. Nothing here is saved.</p>` : ""}</div>`;
+    sizes(); paintHealth();
+    if (focus) { const el = app.querySelector(`[name="${focus}"]`); if (el) el.focus(); }
+  }
+
+  // Edits go as one change each (add, remove, name, timezone); the server applies them to the
+  // settings it has now, so a tab opened earlier never puts back what another tab changed.
+  async function saveSet(change, where) {
+    if (SETBUSY) return false;
+    SETBUSY = true; SETMSG = { where, text: "Saving…" }; if (q.v === "settings") paintSettings();
+    let ok = false;
+    try {
+      const r = await api("/api/settings" + DQ(), { redirect: "follow", cache: "default", body: change });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) { SET = j; ok = true; SETMSG = { where, text: where === "ask" ? (change.ask ? "Saved. Ask AI is on: press ⌘K or the Ask button beside the dock." : "Saved. Ask AI is off.") : (["prefs", "mcp", "searchConsole"].includes(where)) ? "Saved." : change.op === "remove" ? (j.under ? `Removed. Its visits now count under ${j.under}.` : "Removed. It stops counting within about six minutes.") : "Saved. Counting starts within about six minutes." }; cache.clear(); if (change.op === "add" || change.op === "remove" || change.timezone != null) { try { localStorage.removeItem(LASTKEY); } catch {} last = null; lastHere = null; } /* only what changes the numbers or their days */ lastFull = 0; HL = null; HLAT = 0; HLGEN++; }
+      else SETMSG = { where, bad: true, text: j.error === "sites" && j.bad ? `“${j.bad[0]}” isn’t a web address. Use the host only, like blog.example.com.` : j.error === "too-many" ? `Waggle counts up to ${j.max} sites.` : j.error === "timezone" ? "Pick a timezone from the list." : j.error === "demo" ? "This is the demo, so nothing is saved." : j.why || "Couldn’t save. Try again." };
+    } catch { SETMSG = { where, bad: true, text: "Couldn’t save. Check your connection and try again." }; }
+    SETBUSY = false;
+    if (ok && where === "searchConsole") searchResults.clear();
+    if (q.v === "settings") paintSettings();
+    return ok;
+  }
+  document.addEventListener("submit", async (e) => {
+    const f = e.target;
+    if (!(f instanceof HTMLFormElement)) return;
+    e.preventDefault();
+    if (f.matches("[data-prefs]")) { if (SET && f.elements.name.value.trim() !== SET.settings.name) saveSet({ op: "prefs", name: f.elements.name.value.trim() }, "prefs"); return; }
+    if (f.matches("[data-add]")) {
+      const v = f.elements.site.value.trim(); if (!v) return f.elements.site.focus();
+      const ok = await saveSet({ op: "add", site: v }, f.dataset.add);
+      if (ok && q.v !== "settings") { failed = false; load("full"); } // first run: the empty screen becomes the waiting screen
+      else if (!ok && q.v !== "settings") { const m = f.parentElement.querySelector(".smsg") || Object.assign(document.createElement("p"), { className: "smsg bad" }); m.textContent = SETMSG ? SETMSG.text : "Couldn’t save."; m.setAttribute("role", "status"); f.after(m); }
+    }
+  });
+  // Name saves when you leave the field (or press Enter); the timezone saves on pick.
+  document.addEventListener("change", (e) => {
+    const f = e.target.closest && e.target.closest("form[data-prefs]");
+    if (!f || !SET) return;
+    const S = SET.settings, name = f.elements.name.value.trim(), tz = f.elements.timezone.value;
+    if (name !== S.name) saveSet({ op: "prefs", name }, "prefs");
+    else if (tz !== S.timezone) saveSet({ op: "prefs", timezone: tz }, "prefs");
+  });
+  document.addEventListener("click", async (e) => {
+    if (e.target.closest("[data-ucheck]")) return loadUsage(true);
+    if (e.target.closest("[data-sretry]")) { SETERR = ""; return loadSettings(); }
+    if (e.target.closest("[data-hcheck]")) return loadHealth(true);
+    if (e.target.closest("[data-meforget]") && !SETBUSY) {
+      SETBUSY = true; paintSettings();
+      try { const r = await api("/api/me" + DQ(), { redirect: "follow", cache: "default", body: {} }); const j = await r.json().catch(() => null); if (r.ok && j) { ME = j; SETMSG = { where: "prefs", text: "Forgotten. Only this network is left out now (it takes about six minutes to reach the counter)." }; } else SETMSG = { where: "prefs", bad: true, text: j && j.error === "demo" ? "This is the demo, so nothing is saved." : "Couldn’t save. Try again." }; }
+      catch { SETMSG = { where: "prefs", bad: true, text: "Couldn’t save. Check your connection and try again." }; }
+      SETBUSY = false; return paintSettings();
+    }
+    const ak = e.target.closest("[data-ask]");
+    if (ak && !ak.disabled && SET && (ak.dataset.ask === "1") !== SET.settings.ask) return saveSet({ op: "prefs", ask: ak.dataset.ask === "1" }, "ask");
+    const integration = e.target.closest("[data-integration]");
+    if (integration && !integration.disabled && SET) {
+      const field = integration.dataset.integration, on = integration.dataset.on === "1";
+      if (on !== SET.settings[field]) return saveSet({ op: "prefs", [field]: on }, field);
+    }
+    const mcp = e.target.closest("[data-mcp]");
+    if (mcp && !mcp.disabled && SET && (mcp.dataset.mcp === "1") !== SET.settings.mcp) return saveSet({ op: "prefs", mcp: mcp.dataset.mcp === "1" }, "mcp");
+    const lmo = e.target.closest("[data-lmo]");
+    if (lmo && !lmo.disabled && SET && (lmo.dataset.lmo === "1") !== SET.settings.leaveMeOut) return saveSet({ op: "prefs", leaveMeOut: lmo.dataset.lmo === "1" }, "prefs");
+    const rm = e.target.closest("[data-rm]");
+    if (rm && !rm.disabled) {
+      const s = rm.dataset.rm;
+      clearTimeout(RMT);
+      if (RMARM !== s) { RMARM = s; paintSettings(); RMT = setTimeout(() => { RMARM = ""; paintSettings(); }, 4000); app.querySelector(`[data-rm="${CSS.escape(s)}"]`)?.focus(); return; } // a second click confirms
+      RMARM = "";
+      await saveSet({ op: "remove", site: s }, "sites");
+    }
+  });
+
+  function paint() {
+    if (q.v === "settings") return paintSettings();
+    if (q.v === "usage") return paintUsage();
+    if (last && !last.failedOnly) { render(last); sizes(); markShown(last); }
+    else if (failed) {
+      if (last) rangeBar(last);
+      setDock(fActive() ? "funnels" : q.site || q.v === "sites" ? "sites" : q.v === "visits" ? "visits" : "home");
+      backHeader(q.site ? ["Sites", link({ ...q, site: "", v: "sites" })] : null, last || {});
+      document.body.classList.remove("es-empty");
+      if (failed === "funnel-selection") {
+        $("#range").innerHTML = "";
+        app.innerHTML = `<section class="card state"><h3>This funnel selection expired</h3><p>Open the funnel to select these visits again.</p><div class="acts"><a class="btn" href="${esc(fURL(NOF))}" data-nav>Open Funnels</a></div></section>`;
+      } else {
+        app.innerHTML = stateCard(failed === true ? "read" : failed) + (funnel?.draft ? `<div class="mt">${funnel.button("cancel", "Cancel")}</div>` : "");
+      }
+    }
+    stamp();
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (q.v === "settings" || q.v === "usage") return; // Settings and Usage have no automatic reads
+    if (q.fdrop) return;
+    liveNext();
+    if (document.hidden) return;
+    if (failed === "offline") return; // the "online" event brings it back
+    if (failed === "budget") { timer = setTimeout(() => load("full"), Math.max(1000, nextRoom(plan()) - Date.now())); return; } // retry when there's room
+    if (failed === true) { timer = setTimeout(() => { cache.delete(dk(q)); load("full"); }, Math.max(60e3, nextRoom(plan()) - Date.now())); return; } // a failed read tries again in a minute
+    if (funnel?.draft) return;
+    if (!last || !last.range || !last.range.includesNow) return; // past ranges never change
+    const now = Date.now();
+    const fullDue = lastFull ? lastFull + FULL_EVERY : now;
+    let kind = "full", at = Math.max(fullDue, nextRoom(plan()));
+    if (waitingNow()) {
+      const light = Math.max(now + LIGHT_EVERY, nextRoom(LIGHT + plan())); // always leave room for the next full refresh
+      if (light < at) { kind = "light"; at = light; }
+    }
+    timer = setTimeout(() => { if (kind === "full") cache.delete(dk(q)); load(kind); }, Math.max(0, at - now));
+  }
+
+  // Moving between screens: same page, new query, no full reload.
+  function go(href, push = true, keepDraft = false) {
+    funnel?.navigate(new URL(href, location.href), keepDraft);
+    closeFM(); clearTimeout(liveTimer); if (liveAC) liveAC.abort();
+    const u = new URL(href, location.href);
+    q = clean(Object.fromEntries([...u.searchParams].filter(([k]) => KEEP.includes(k))));
+    if (q.v !== "usage") clearTimeout(usageMidnight);
+    if (q.v !== "settings") { document.body.classList.remove("es-empty"); SETMSG = null; RMARM = ""; clearTimeout(HLT); }
+    if (push) history.pushState(null, "", qs(q) || location.pathname);
+    closeMenu();
+    navigating = true;
+    lastFull = 0;
+    clearTimeout(timer);
+    load("full");
+    window.scrollTo(0, 0);
+  }
+  addEventListener("popstate", () => go(location.href, false));
+
+  const menuItems = () => [...document.querySelectorAll("#menu a:not([aria-disabled=true])")];
+  function menuFocus(step) { // 0 = the checked item (or the first); ±1 = move, wrapping
+    const it = menuItems(); if (!it.length) return;
+    const i = it.indexOf(document.activeElement);
+    const at = step === 0 ? Math.max(0, it.findIndex((a) => a.getAttribute("aria-checked") === "true")) : (i + step + it.length) % it.length;
+    it[at].focus();
+  }
+  function closeMenu() { menuOpen = false; const m = $("#menu"); if (m) m.hidden = true; for (const b of [$("#rmore"), $("#rbtn")]) if (b) b.setAttribute("aria-expanded", "false"); }
+  function placeMenu(btn) { const m = $("#menu"), b = btn || (menuFull ? $("#rbtn") : $("#rmore")); if (!m || !b || m.hidden) return; const r = b.getBoundingClientRect(); m.style.setProperty("--mo", "top right"); m.style.top = r.bottom + 8 + "px"; m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + "px"; }
+  document.addEventListener("click", async (e) => {
+    const nav = e.target.closest("a[data-nav]");
+    if (nav && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); return go(nav.href); }
+    const pb = e.target.closest("#rmore, #rbtn");
+    if (pb) {
+      const full = pb.id === "rbtn";
+      if (menuOpen && full === menuFull) { closeMenu(); return; }
+      menuFull = full; menuOpen = true; if (last) rangeBar(last);
+      (full ? $("#rbtn") : $("#rmore")).setAttribute("aria-expanded", "true"); placeMenu(); menuFocus(0); return;
+    }
+    const card = e.target.closest("[data-go]");
+    if (card && !e.target.closest("a, button")) { go(card.dataset.go); return; }
+    if (!e.target.closest("#menu")) closeMenu();
+    const c = e.target.closest("[data-copy]");
+    if (c) {
+      try { await navigator.clipboard.writeText(c.dataset.copy); c.textContent = "Copied"; setTimeout(() => (c.textContent = "Copy"), 1600); } catch {}
+      return;
+    }
+    if (e.target.closest("[data-retry]")) { if (!busy) { failed = false; cache.delete(dk(q)); clearTimeout(timer); load("full"); } return; }
+    const b = e.target.closest("[data-test]");
+    if (b && !b.disabled) {
+      b.disabled = true;
+      try {
+        const r = await api("/api/test", { redirect: "follow", cache: "default", body: { site: b.dataset.test } });
+        if (r.ok) { tested[b.dataset.test] = Date.now(); testUntil = Date.now() + 180e3; }
+      } catch {}
+      if (last && !last.failedOnly) { render(last); sizes(); } else paint();
+      schedule(); // the waiting check picks the test up; no extra reads
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && menuOpen) { const t = menuFull ? $("#rbtn") : $("#rmore"); closeMenu(); if (t) t.focus(); return; }
+    if (menuOpen && e.target.closest && e.target.closest("#menu")) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); menuFocus(e.key === "ArrowDown" ? 1 : -1); }
+      if (e.key === "Tab") closeMenu();
+      return;
+    }
+    // Site cards and rows open their page from the keyboard too (Enter or Space).
+    const g = e.target.closest && e.target.closest("[data-go]");
+    if (g && e.target === g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(g.dataset.go); return; }
+    if (e.target.closest && e.target.closest("input, textarea")) return;
+    if (!last || !last.range || funnel?.draft || q.fdrop || q.v === "settings" || q.v === "usage") return;
+    if (e.key === "ArrowLeft" && last.range.prev) go(qs({ ...q, r: last.range.kind, to: last.range.prev }));
+    if (e.key === "ArrowRight" && last.range.next) go(qs({ ...q, r: last.range.kind, to: last.range.next }));
+  });
+
+  addEventListener("online", () => { if (failed === "offline") { failed = false; clearTimeout(timer); load("full"); } });
+  addEventListener("offline", () => { if (!failed) { failed = "offline"; failedAt = Date.now(); paint(); } });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { snapshot(); clearTimeout(liveTimer); if (liveAC) liveAC.abort(); return clearTimeout(timer); }
+    if (q.v === "usage") return paintUsage();
+    if (q.fdrop) return;
+    PREV = seen.get(); // what you saw when you last left, here or in another tab
+    const e = cache.get(dk(q));
+    if (q.v === "funnels" && !funnel?.draft && e && !fresh(e)) return load("full");
+    if (last && !last.failedOnly && lastHere === dk(q)) { render(last); sizes(); }
+    if (Date.now() - lastFull > FULL_EVERY && e && e.v.range.includesNow) { lastFull = 0; cache.delete(dk(q)); } // a running screen went stale
+    schedule();
+  });
+  $("#refresh").addEventListener("click", () => {
+    if (busy || funnel?.draft || Date.now() - lastFull < 60e3) return; // the numbers are already fresh
+    if (!canSpend(plan())) { setUpd(`Next refresh at ${clock(new Date(nextRoom(plan())).toISOString(), last ? last.timezone : undefined)}`); return; }
+    clearTimeout(timer); cache.delete(dk(q)); load("full");
+  });
+  // The fade behind the header only exists once content scrolls under it.
+  new IntersectionObserver(([e]) => document.documentElement.classList.toggle("scrolled", !e.isIntersecting)).observe($("#topsent"));
+
+  // ── Tooltips the way the OS does them: every titled or icon-only control
+  // gets one. The first waits 600 ms; moving to the next within 500 ms shows it at once. A trailing
+  // "(x)" renders as a grey key. Mouse only; touch never.
+  (() => {
+    if (!matchMedia("(hover:hover) and (pointer:fine)").matches) return;
+    const T = document.createElement("div"); T.className = "tt"; T.setAttribute("aria-hidden", "true"); document.body.append(T);
+    let cur = null, timer = 0, lastHide = 0;
+    const textOf = (el) => {
+      if (el.title) { el.dataset.tt = el.title; if (!el.hasAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", el.title); else if (!el.hasAttribute("aria-label")) el.setAttribute("aria-description", el.title); el.removeAttribute("title"); }
+      return el.dataset.tt || (el.matches("button,a") && !el.textContent.trim() && el.getAttribute("aria-label")) || "";
+    };
+    const hide = () => { clearTimeout(timer); cur = null; if (T.classList.contains("on")) lastHide = Date.now(); T.classList.remove("on"); };
+    const show = (el) => {
+      if (el !== cur || !el.isConnected) return; const t = textOf(el); if (!t) return;
+      const m = t.match(/^(.*?)\s*\(([^()]{1,8})\)$/);
+      T.innerHTML = m ? esc(m[1]) + "<kbd>" + esc(m[2]) + "</kbd>" : esc(t);
+      const r = el.getBoundingClientRect(), w = T.offsetWidth, h = T.offsetHeight, up = r.bottom + 8 + h > innerHeight - 8;
+      T.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px";
+      T.style.top = (up ? r.top - 8 - h : r.bottom + 8) + "px"; T.style.setProperty("--ty", up ? "4px" : "-4px");
+      const warm = Date.now() - lastHide < 500 || T.classList.contains("on"); T.classList.toggle("now", warm);
+      if (warm) T.classList.add("on"); else { T.classList.remove("on"); requestAnimationFrame(() => { if (cur === el) T.classList.add("on"); }); }
+    };
+    addEventListener("pointerover", (e) => {
+      if (e.pointerType !== "mouse") return;
+      const el = e.target.closest("[title],[data-tt],button[aria-label],a[aria-label]");
+      if (el === cur) return; hide(); if (!el || !textOf(el)) return; cur = el;
+      timer = setTimeout(() => show(el), Date.now() - lastHide < 500 ? 0 : 600);
+    });
+    addEventListener("pointerout", (e) => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
+    for (const ev of ["pointerdown", "keydown", "scroll", "blur"]) addEventListener(ev, () => { clearTimeout(timer); cur = null; T.classList.remove("on"); }, { passive: true, capture: true });
+  })();
+  // Menus and pickers: arrows move through items, from the search box too;
+  // ↑ at the top goes back to the box; Enter in the box picks the first match; Home / End.
+  addEventListener("keydown", (e) => {
+    if (e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    const m = e.target.closest && e.target.closest(".fmenu"); if (!m) return;
+    const items = [...m.querySelectorAll(".mi:not([disabled])")]; if (!items.length) return;
+    if (e.target.tagName === "INPUT") { if (e.key === "ArrowDown") { e.preventDefault(); items[0].focus(); } else if (e.key === "Enter") { e.preventDefault(); items[0].click(); } return; }
+    const i = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); const inp = m.querySelector("input");
+      if (e.key === "ArrowUp" && i <= 0 && inp) { inp.focus(); return; }
+      items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+    } else if (e.key === "Home" || e.key === "End") { e.preventDefault(); items[e.key === "Home" ? 0 : items.length - 1].focus(); }
+  });
+
+  // Keep the pill cheap on Home. Load the chat only when opened (including the screenshot demo).
+  const ASKP = $(".askp");
+  const chatDemo = q.demo != null, demoIntro = chatDemo && q.ask === "1";
+  let ask, askLoading, askEnabled = false, autoAsk = demoIntro;
+  async function openAsk(demo = false) {
+    if (!askEnabled) return;
+    try {
+      askLoading ||= import("/ask.js").then(({ askPanel }) => askPanel({
+        get query() { return q; },
+        get last() { return last; },
+        get lastHere() { return lastHere; },
+        get busy() { return busy; },
+        chatDemo, demoIntro,
+      }, {
+        $, activeF, ago, allSites, api, bars, clock, closeFM, closeMenu,
+        color, ctry, dk, esc, flag, fmt, hh, isDemo, lparts,
+        mark, nextRoom, nice, pEst, render, reserve, siteLink, sizes, source,
+        todayOf,
+      }));
+      ask = await askLoading;
+      if (!askEnabled) return;
+      ask.afterPaint(true);
+      if (demo === true) ask.openDemo();
+      else ask.open();
+    } catch {
+      askLoading = null;
+      showToast("err", "Couldn’t open Ask", "Try again in a moment.");
+    }
+  }
+
+  $("#askb").onclick = openAsk;
+  const showAskHint = () => ASKP.classList.remove("hint-off");
+  ASKP.onmouseleave = showAskHint; $("#askb").onblur = showAskHint;
+  // ⌘K opens and closes; esc closes; esc over the pill hides its hint; / opens. Only while Ask is on.
+  addEventListener("keydown", (e) => {
+    if (!askEnabled) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); e.stopImmediatePropagation(); ask?.panel ? ask.close() : openAsk(); return; }
+    if (e.key === "Escape" && ask?.panel) { e.preventDefault(); e.stopImmediatePropagation(); ask.close(); return; }
+    if (e.key === "Escape" && ASKP.matches(":not(.hint-off):is(:hover,:has(.askd:focus-visible))") && getComputedStyle(ASKP.querySelector("kbd")).display !== "none") { ASKP.classList.add("hint-off"); return; }
+    if (ask?.panel?.contains(document.activeElement)) return;
+    if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !(e.target.closest && e.target.closest("input, textarea, select, [contenteditable]"))) { e.preventDefault(); openAsk(); }
+  }, true);
+  function askAfterPaint(on) {
+    askEnabled = !!on;
+    ASKP.hidden = !askEnabled;
+    ask?.afterPaint(askEnabled);
+    if (autoAsk && askEnabled && last && !last.failedOnly && q.v !== "settings") {
+      autoAsk = false;
+      openAsk(true);
+    }
+  }
+
+  load("full");
+})();

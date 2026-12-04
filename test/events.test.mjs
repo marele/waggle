@@ -1,0 +1,332 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { eventFields, eventKeyMatches } from "../shared/events.js";
+import { blob, row } from "../shared/schema.js";
+import { funnelRows } from "../console/src/events.js";
+import { resolve } from "../shared/range.js";
+import { applyPatch, holds } from "../console/src/settings.js";
+import { loadConfig } from "../shared/config.js";
+import { view } from "../console/src/view.js";
+
+const source = readFileSync(new URL("../console/client/funnel-math.js.txt", import.meta.url), "utf8");
+const { funnelCatalog, funnelStart, funnelStats, funnelSuggestions } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
+const now = new Date("2026-12-10T12:00:00Z");
+const tz = "UTC";
+const site = "example.com";
+const event = (key) => ({ kind: "event", key, name: key });
+const page = (key) => ({ kind: "page", key, name: key });
+const funnel = (steps, count = "people", within = 0) => ({ id: "sample", name: "Example", site, colour: 0, within, count, steps });
+const x = { ...resolve({ kind: "7d", to: "2026-12-07" }, tz, now), timezone: tz };
+
+test("event names, props and amounts are checked before storing", () => {
+  for (const e of ["", "SignUp", "_signup", "a__b", "boot", "a".repeat(65), ["signup"], "x' OR 1=1", "<svg>"]) assert.equal(eventFields({ event: e }), null);
+  assert.deepEqual(eventFields({ event: "signup_started", email: "private@example.com", user: 2 }), { event: "signup_started" });
+  assert.equal(eventFields({ event: "paid" }), null);
+  for (const amount of [-1, "12", 1e10, Infinity, NaN, null, {}, 12n])
+    assert.equal(eventFields({ event: "paid", amount, currency: "USD" }, { server: true }), null);
+  for (const currency of ["usd", "us", "USD ", "USD'--", [], null])
+    assert.equal(eventFields({ event: "paid", amount: 0, currency }, { server: true }), null);
+  assert.equal(eventFields({ event: "signup", amount: 12, currency: "USD" }), null);
+  assert.deepEqual(eventFields({ event: "paid", amount: 12.25, currency: "USD", arbitrary: "ignored" }, { server: true }),
+    { event: "paid", value: 12.25, currency: "USD" });
+});
+
+test("start dates are local calendar days, capped at 90 days", () => {
+  assert.deepEqual(eventFields({ event: "checkout", since: "2026-12-08T23:59:00Z" }, { now, timezone: "Europe/Helsinki", server: true }),
+    { event: "checkout", cohort: "2026-12-09", age: 1 });
+  for (const since of ["2026-12-10T12:01:00Z", "2026-12-11", "2026-11-31", "2025-12-09", "2026-12-08junk", 0])
+    assert.equal(eventFields({ event: "signup", since }, { now, server: true }), null);
+  // From a browser a start date is ignored, never trusted: the event counts, undated
+  assert.deepEqual(eventFields({ event: "signup", since: "2026-12-08" }, { now }), { event: "signup" });
+  assert.deepEqual(eventFields({ event: "signup", since: "junk" }, { now }), { event: "signup" });
+  const fields = eventFields({ event: "paid", since: "2026-12-10", amount: 0, currency: "USD" }, { now, server: true });
+  const point = row({ site, ...fields });
+  assert.equal(point.blobs[Number(blob("person").slice(4)) - 1], "");
+  assert.equal(point.blobs[15], "2026-12-10");
+  assert.deepEqual(point.doubles, [1, 0, 0, 0]);
+});
+
+test("the optional server key must match a bearer credential", async () => {
+  assert.equal(await eventKeyMatches(undefined, "Bearer fixture"), false);
+  assert.equal(await eventKeyMatches("fixture", "Bearer fix"), false);
+  assert.equal(await eventKeyMatches("fixture", "Basic fixture"), false);
+  assert.equal(await eventKeyMatches("fixture", "Bearer fixture"), true);
+});
+
+test("the snippet waits for the page view before sending events in order", async () => {
+  const calls = [], storage = new Map(), cfg = { path: "/join/:code", q: [["signup", { user: "private" }], ["paid", { amount: 12, currency: "USD" }]] };
+  const { promise: pageSent, resolve: finishPage } = Promise.withResolvers();
+  const timers = [];
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const globals = {
+    URL, URLSearchParams, window: { waggle: cfg },
+    document: { currentScript: { src: "https://collector.example.com/w.js", getAttribute: () => "" }, documentElement: { getAttribute: () => "" }, referrer: "" },
+    location: { hostname: site, search: "", pathname: "/join/secret" }, localStorage: { getItem: (k) => storage.get(k) },
+    navigator: {}, performance: { getEntriesByType: () => [] }, addEventListener() {},
+    fetch(url, req) { calls.push([url, JSON.parse(req.body)]); return calls.length === 1 ? pageSent : Promise.resolve(); },
+    setTimeout(resolve, ms) { assert.ok(ms >= 1); timers.push(resolve); },
+  };
+  runInNewContext(readFileSync(new URL("../collector/public/w.js", import.meta.url), "utf8"), globals);
+  cfg.track("checkout", { since: "2026-12-10", extra: 1 });
+  await tick();
+  assert.equal(calls.length, 1);
+  finishPage();
+  await tick();
+  assert.equal(calls.length, 1);
+  timers.shift()();
+  await tick();
+  assert.equal(calls.length, 2);
+  timers.shift()();
+  await tick();
+  storage.set("waggle-ignore", "1");
+  cfg.track("signup");
+  timers.shift()();
+  await tick();
+  assert.deepEqual(calls.map(([, r]) => [r.event, r.p, r.since, r.user, r.extra]), [
+    [undefined, "/join/:code", undefined, undefined, undefined],
+    ["signup", "/join/:code", undefined, undefined, undefined],
+    ["checkout", "/join/:code", undefined, undefined, undefined],
+  ]);
+});
+
+const hit = (day, offset, person, step, extra = {}) => ({
+  t: Date.parse(day) + offset, d: day, person, path: step.kind === "page" ? step.key : "/pricing",
+  event: step.kind === "event" ? step.key : "", visit: "", country: "GB", device: "desktop", ...extra,
+});
+const a = page("/pricing"), b = event("signup"), c = event("checkout");
+const d = "2026-12-02";
+
+test("ordered steps choose the first later match within the same day", () => {
+  const data = funnelRows([
+    hit(d, 1, "a", c), hit(d, 2, "a", a, { visit: "1" }), hit(d, 3, "a", b), hit(d, 6, "a", c),
+    hit(d, 1, "b", a), hit(d, 1, "b", b), hit("2026-12-03", 2, "b", b),
+    hit(d, 3, "c", a, { visit: "1", ref: "search.example" }), hit(d, 4, "c", b),
+  ], [], x, "2026-12-10");
+  const stats = funnelStats(data, funnel([page("/pri*ng"), b, c]));
+  assert.deepEqual(stats.counts, [3, 2, 1]);
+  assert.deepEqual(stats.gaps, [null, 1, 3]);
+  assert.equal(stats.left[0].length, 1);
+  assert.equal(stats.left[1].length, 1);
+  assert.deepEqual(stats.groups.source.get("search.example"), [1, 1, 0]);
+  assert.equal(JSON.stringify(data).includes('"person"'), false);
+});
+
+test("visits restart at arrivals and never borrow a later visit’s steps", () => {
+  const data = funnelRows([
+    hit(d, 1, "a", page("/"), { visit: "1" }), hit(d, 2, "a", a),
+    hit(d, 3, "a", page("/"), { visit: "1" }), hit(d, 4, "a", b),
+    hit(d, 5, "a", a), hit(d, 6, "a", b),
+    hit(d, 6, "b", a), hit(d, 8, "b", b),
+  ], [], x, "2026-12-10");
+  assert.deepEqual(funnelStats(data, funnel([a, b], "visits")).counts, [2, 1]);
+  assert.deepEqual(funnelStats(data, funnel([a, b])).counts, [2, 2]);
+});
+
+test("dated tail uses all bridge people and excludes unfinished cohorts", () => {
+  const later = "2026-12-07";
+  const data = funnelRows([
+    hit(d, 1, "a", a), hit(d, 2, "a", b), hit(d, 3, "b", a), hit(d, 1, "c", b),
+    hit(later, 1, "d", a), hit(later, 2, "d", b),
+  ], [
+    { d, event: "paid", age: 2, n: 1 }, { d, event: "paid", age: 8, n: 1 }, { d: later, event: "paid", age: 1, n: 1 },
+  ], x, "2026-12-10");
+  const f = funnel([a, b, event("paid")], "people", 7);
+  const stats = funnelStats(data, f);
+  assert.equal(stats.bridge, 1);
+  assert.equal(stats.maturedStart, 2);
+  assert.equal(stats.maturedBridge, 1);
+  assert.equal(stats.allBridge, 2);
+  assert.equal(stats.converted, .25);
+  assert.deepEqual(stats.open, [0, 0, 1]);
+  assert.deepEqual(stats.late, [0, 0, 1]);
+  assert.equal(stats.tailMedian, 2);
+  assert.equal(funnelCatalog(data).find((s) => s.key === "paid").n, 3);
+  assert.ok(funnelSuggestions(data).some((s) => s.steps.map((y) => y.key).join() === "signup,paid"));
+  assert.equal(funnelStats(data, f, { dim: "country", key: "GB" }).converted, 2 / 3);
+});
+
+test("dated conversions distinguish zero completions from an unprovable sequence", () => {
+  const paid = event("paid");
+  const rows = [hit(d, 1, "a", b)];
+  const purchase = { d, event: "paid", age: 1, n: 1 };
+  const trial = { d, event: "trial", age: 8, n: 1 };
+  const f = funnel([b, event("trial"), paid], "people", 7);
+  const stats = (tail, definition = f, extra) => funnelStats({ ...funnelRows(rows, tail, x, "2026-12-10"), ...extra }, definition);
+  assert.deepEqual(stats([trial, purchase]).counts, [1, 0, 1]);
+  assert.equal(stats([trial, purchase]).converted, 0);
+  assert.equal(stats([{ ...trial, age: 2 }, purchase]).converted, null);
+  const earlierPurchase = { ...purchase, d: "2026-11-29" };
+  const twoSteps = funnel([b, paid], "people", 7);
+  assert.equal(stats([earlierPurchase], twoSteps).converted, 0);
+  assert.equal(stats([earlierPurchase], twoSteps, { cut: true }).converted, null);
+  assert.equal(stats([], twoSteps).converted, null);
+});
+
+test("funnel rows stay on their collection day after a timezone change", () => {
+  const tz = "Europe/Helsinki";
+  const yesterday = "2026-12-01", today = "2026-12-02";
+  const now = new Date("2026-12-02T10:00:00Z");
+  const rows = [
+    hit(yesterday, 23.5 * 3600e3, "a", a),
+    hit(yesterday, 23.6 * 3600e3, "a", b),
+    hit(today, 11 * 3600e3, "b", a), // after the running period's cutoff
+  ];
+  const stats = (day) => {
+    const data = funnelRows(rows, [], { ...resolve({ kind: "day", to: day }, tz, now), timezone: tz }, today);
+    return [funnelStats(data, funnel([a, b])).counts, funnelCatalog(data).length];
+  };
+  assert.deepEqual(stats(yesterday), [[1, 1], 2]);
+  assert.deepEqual(stats(today), [[0, 0], 0]);
+});
+
+test("a draft save validates one site and preserves other settings", () => {
+  const cur = loadConfig({ sites: [site], leaveMeOut: false, mcp: true });
+  const f = funnel([a, b]);
+  const { next } = applyPatch(cur, { op: "funnel", funnel: f });
+  assert.deepEqual(next.funnels, [f]);
+  assert.equal(next.mcp, true);
+  assert.equal(next.leaveMeOut, false);
+  assert.equal(holds(next, { op: "funnel", funnel: f }), true);
+  for (const bad of [funnel([a]), funnel([a, a]), { ...f, site: "other.example" }]) assert.equal(applyPatch(cur, { op: "funnel", funnel: bad }).error[0], 400);
+});
+
+test("the funnel view uses exactly two reads", async () => {
+  const reads = [];
+  const env = { READS: { writeDataPoint: (r) => reads.push(r.blobs[0]) }, SQL: { query: async () => [] } };
+  const cfg = loadConfig({ sites: [site] });
+  const [status, payload] = await view(new URL("https://console.example/?v=funnels&r=7d"), env, cfg, "test", now);
+  assert.equal(status, 200);
+  assert.equal(payload.reads, 2);
+  assert.deepEqual(reads, ["funnelRows", "funnelTail"]);
+});
+
+test("saved funnel links resolve the current site and draft previews use their override", async () => {
+  const other = "other.example";
+  const cfg = loadConfig({ sites: [other, site], funnels: [funnel([a, b])] });
+  const scopes = [];
+  const env = { SQL: { query: async ({ params }) => { scopes.push(params.s0); return []; } } };
+  const request = (query) => view(new URL("https://console.example/?v=funnels&fid=sample&site=" + other + query), env, cfg, "test", now);
+  const [, saved] = await request("");
+  const [, preview] = await request("&previewSite=" + other);
+  assert.equal(saved.chosen, site);
+  assert.equal(preview.chosen, other);
+  assert.deepEqual(scopes, [site, site, other, other]);
+});
+
+test("the owner's network excludes browser traffic and still accepts keyed webhooks", async () => {
+  const { collector } = await import("../collector/src/collect.js");
+  const { _reset } = await import("../shared/settings.js");
+  const { meKey, _resetMe } = await import("../shared/me.js");
+  _reset();
+  _resetMe();
+  const ip = "192.0.2.1", hits = [];
+  const env = { EVENT_WRITE_KEY: "fixture", ME_KEY: "fixture", HITS: { writeDataPoint: (p) => hits.push(p) } };
+  const network = await meKey(env, ip);
+  env.SETTINGS = { get: async (key) => key === "me" ? { nets: { [network]: Date.now() + 60e3 } } : null };
+  const worker = collector({ sites: [site], leaveMeOut: true, timezone: "UTC" });
+  const post = (route, data, headers) => worker.fetch(new Request("https://collector.example.com" + route, {
+    method: "POST", headers: { ...headers, "cf-connecting-ip": ip }, body: JSON.stringify(data),
+  }), env);
+  try {
+    assert.equal((await post("/v", { h: site, event: "signup" },
+      { origin: "https://example.com", "user-agent": "Mozilla/5.0 (desktop) Chrome/133.0.0" })).status, 204);
+    assert.equal(hits.length, 0);
+    assert.equal((await post("/e", { site, event: "paid", amount: 12, currency: "USD" }, { authorization: "Bearer fixture" })).status, 204);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].blobs[11], "paid");
+  } finally { _reset(); _resetMe(); }
+});
+
+test("collector writes a browser signup and a keyed dated payment that appear in a funnel", async () => {
+  const { collector } = await import("../collector/src/collect.js");
+  const { _reset } = await import("../shared/settings.js");
+  _reset();
+  const seed = { sites: [site], leaveMeOut: false, timezone: "UTC" };
+  const worker = collector(seed);
+  const hits = [];
+  const env = {
+    HITS: { writeDataPoint: (p) => hits.push(p) },
+    SALT: { get: async () => "fixture-salt" },
+    EVENT_WRITE_KEY: "fixture",
+  };
+  const browser = { origin: "https://example.com", "user-agent": "Mozilla/5.0 (desktop) Chrome/133.0.0" };
+  const post = (route, data, headers) => worker.fetch(new Request("https://collector.example.com" + route, {
+    method: "POST", headers, body: JSON.stringify(data),
+  }), env);
+  for (const [route, data, headers, status] of [
+    ["/v", { h: site, event: "signup", p: "/join" }, browser, 204],
+    ["/v", { h: site, event: "signup" }, { ...browser, "user-agent": "curl/8.0 test crawler" }, 204],
+    ["/v", { h: site, event: "signup" }, { ...browser, origin: "https://other.example" }, 204],
+    ["/v", { h: site, event: "paid", amount: 12, currency: "USD" }, browser, 400],
+    ["/e", { site, event: "paid" }, {}, 401],
+    ["/e", { site, event: "paid", amount: 12, currency: "USD", since: new Date().toISOString().slice(0, 10), path: "/private" },
+      { authorization: "Bearer fixture", "user-agent": "curl/8.0" }, 204],
+  ]) assert.equal((await post(route, data, headers)).status, status);
+  assert.equal(hits.length, 2);
+  const [signup, paid] = hits;
+  assert.equal(signup.blobs[11], "signup");
+  assert.equal(signup.blobs[1], "/join");
+  assert.match(signup.blobs[7], /^[a-f0-9]{24}$/);
+  assert.equal(paid.blobs[11], "paid");
+  assert.deepEqual(paid.blobs.slice(1, 11), Array(10).fill(""));
+  assert.deepEqual(paid.doubles, [1, 12, 0, 0]);
+  const start = signup.blobs[13];
+  const later = new Date(Date.parse(start) + 2 * 864e5);
+  const cfg = loadConfig(seed);
+  const SQL = { query: async ({ query }) => {
+    if (query.includes("double3 AS age")) return [{ event: paid.blobs[11], currency: paid.blobs[14], age: paid.doubles[2], n: 1, d: paid.blobs[15] }];
+    return [{ t: signup.doubles[3], received: signup.doubles[3], path: signup.blobs[1], event: signup.blobs[11], person: signup.blobs[7], d: start }];
+  } };
+  const [, result] = await view(new URL("https://console.example/?v=funnels&r=7d"), { SQL }, cfg, "test", later);
+  assert.equal(funnelSuggestions(result.funnel)[0].name, "signup → paid");
+  const stats = funnelStats(result.funnel, funnel([event("signup"), event("paid")]));
+  assert.deepEqual(stats.counts, [1, 1]);
+  assert.equal(stats.converted, 1);
+  _reset();
+});
+
+test("the demo opens on saved funnels with a realistic trial-to-paid path; nofunnels=1 starts empty", async () => {
+  const cfg = loadConfig({ sites: [] });
+  const [status, demo] = await view(new URL("https://console.example/?demo=7&v=funnels&r=30d"), {}, cfg, "test", now);
+  assert.equal(status, 200);
+  const trial = demo.funnels.find((f) => f.name === "Trial to paid");
+  assert.ok(trial && trial.site === demo.chosen && trial.steps.length === 5);
+  assert.equal(demo.funnel.cut, false); // stays under one read's row cap
+  const stats = funnelStats(demo.funnel, trial);
+  assert.equal(stats.bridge, 3); // same day up to checkout, then the dated paid event
+  assert.ok(stats.counts[0] > 1000 && stats.counts[4] >= 5 && stats.counts[4] < 100, String(stats.counts));
+  assert.ok(stats.counts.every((n, i) => !i || n <= stats.counts[i - 1] || i === 4));
+  assert.ok(stats.converted > 0.005 && stats.converted < 0.05);
+  assert.ok(stats.before && stats.groups.source.size >= 4);
+  const again = await view(new URL("https://console.example/?demo=7&v=funnels&r=30d"), {}, cfg, "test", now);
+  assert.deepEqual(funnelStats(again[1].funnel, trial).counts, stats.counts); // deterministic
+  const [, empty] = await view(new URL("https://console.example/?demo=7&v=funnels&r=30d&nofunnels=1"), {}, cfg, "test", now);
+  assert.deepEqual(empty.funnels, []);
+  assert.ok(funnelSuggestions(empty.funnel).length === 3);
+});
+
+test("the empty Funnels screen picks A (events), D (pages only) or the simple state", async () => {
+  const cfg = loadConfig({ sites: [] });
+  const get = async (extra) => (await view(new URL("https://console.example/?demo=7&v=funnels&r=30d&nofunnels=1" + extra), {}, cfg, "test", now))[1].funnel;
+  const a = funnelStart(await get(""));
+  assert.equal(a.kind, "events");
+  assert.ok(a.steps.length >= 2 && a.steps.length <= 3 && a.steps.some((s) => s.kind === "event"), JSON.stringify(a.steps));
+  assert.ok(a.counts.every((n, i) => n > 0 && (!i || n <= a.counts[i - 1])), String(a.counts));
+  const pages = await get("&noevents=1");
+  assert.equal(pages.cut, false);
+  const d = funnelStart(pages);
+  assert.equal(d.kind, "pages");
+  assert.ok(d.steps.every((s) => s.kind === "page"));
+  assert.deepEqual(d.steps.map((s) => s.key), ["/", "/pricing", "/signup"]);
+  const [home, pricing, signup] = d.counts;
+  assert.ok(home >= 2500 && pricing / home > 0.25 && pricing / home < 0.29, String(d.counts));
+  assert.ok(signup / pricing > 0.13 && signup / pricing < 0.17, String(d.counts));
+  assert.deepEqual(funnelStart(await get("&noevents=1")), d);
+  // a brand-new site: nothing, or one page with nothing after it → the simple empty state
+  assert.equal(funnelStart(null), null);
+  assert.equal(funnelStart(funnelRows([], [], x, "2026-12-10")), null);
+  const lone = [{ t: "2026-12-05 10:00:00", path: "/", event: "", person: "p1", d: "2026-12-05", visit: "1" }];
+  assert.equal(funnelStart(funnelRows(lone, [], x, "2026-12-10")), null);
+});

@@ -1,0 +1,16 @@
+.dev.vars
+.waggle-state.json
+.wrangler/
+*.log
+collector/wrangler.jsonc
+console/wrangler.jsonc
+node_modules/
+waggle.config.json
+.shots/
+.DS_Store
+.waggle-setup.jsonl
+.waggle-answers.jsonl
+.waggle-page.json
+.waggle-account.jsonc
+.waggle-lock
+console/src/.waggle-console.js

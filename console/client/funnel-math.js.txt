@@ -1,0 +1,239 @@
+// The same engine drives saved funnels and unsaved edits. Group numbers only last for one response.
+const DAY = 864e5;
+const id = ({ kind, key }) => kind + ":" + key;
+const rate = (a, b) => b ? a / b : null;
+const median = (a) => {
+  if (!a.length) return null;
+  a.sort((x, y) => x - y);
+  const mid = a.length >> 1;
+  return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
+};
+const inPeriod = (r, days, end) => days.has(r.day) && r.time < end;
+const labels = {
+  source: (r) => r.utm ? "utm:" + r.utm : r.ref,
+  country: (r) => r.country || "XX",
+  device: (r) => r.device,
+};
+const dayAge = (a, b) => (Date.parse(a) - Date.parse(b)) / DAY;
+
+function matching(step) {
+  if (step.kind === "event") return (r) => r.event === step.key;
+  if (!step.key.includes("*")) return (r) => !r.event && r.path === step.key;
+  // Split on the only special character. Avoid unbounded wildcard backtracking.
+  const [first, ...parts] = step.key.split("*");
+  const last = parts.pop();
+  return (r) => {
+    if (r.event || !r.path.startsWith(first) || !r.path.endsWith(last)) return false;
+    let at = first.length;
+    const end = r.path.length - last.length;
+    for (const part of parts) {
+      at = r.path.indexOf(part, at);
+      if (at < 0 || (at += part.length) > end) return false;
+    }
+    return at <= end;
+  };
+}
+
+function units(rows, visits) {
+  const people = new Map(), out = [];
+  for (const r of rows) {
+    if (r.group == null) continue;
+    let unit = people.get(r.group);
+    if (!unit || (visits && r.visit)) {
+      unit = [];
+      people.set(r.group, unit);
+      if (!visits || r.visit) out.push(unit);
+    }
+    unit.push(r);
+  }
+  return out;
+}
+
+function head(rows, tests, visits, filter) {
+  const paths = units(rows, visits);
+  const traces = [];
+  for (const unit of paths) {
+    const hits = [];
+    let last = -Infinity;
+    for (const r of unit) {
+      if (hits.length === tests.length) break;
+      if (r.time > last && tests[hits.length](r)) {
+        hits.push(r);
+        last = r.time;
+      }
+    }
+    const entry = hits.length && (unit.find((r) => r.visit && r.time <= hits[0].time) || hits[0]);
+    if (hits.length && (!filter || labels[filter.dim](entry) === filter.key)) traces.push({ hits, entry, unit });
+  }
+  return { traces, paths };
+}
+
+function period(data, funnel, span, days, bridge, filter) {
+  const { steps, within } = funnel;
+  const length = steps.length;
+  const h = bridge + 1;
+  const tests = steps.slice(0, h).map(matching);
+  const periodDays = new Set(days), end = data.running ? span[1] : Infinity;
+  const rows = data.rows.filter((r) => inPeriod(r, periodDays, end));
+  const { traces, paths } = head(rows, tests, funnel.count === "visits", filter);
+  const counts = steps.map(() => 0), gaps = steps.map(() => []), dated = steps.map(() => false);
+  const late = steps.map(() => 0), open = steps.map(() => 0);
+  const groups = Object.fromEntries(Object.keys(labels).map((k) => [k, new Map()]));
+  const daily = new Map(days.map((day) => [day, { day, a: 0, b: 0, all: 0, tail: 0 }]));
+  const left = steps.map(() => []);
+  const mature = (day) => dayAge(data.today, day) > within;
+  let allBridge = 0, maturedStart = 0, maturedBridge = 0, tailMedian = null;
+  for (const trace of traces) {
+    const { hits, entry } = trace;
+    const day = hits[0].day;
+    for (let i = 0; i < hits.length; i++) {
+      counts[i]++;
+      if (i) gaps[i].push(hits[i].time - hits[i - 1].time);
+    }
+    if (hits.length < h) left[hits.length - 1].push(trace);
+    const complete = hits.length === h;
+    if (mature(day)) { maturedStart++; if (complete) maturedBridge++; }
+    const d = daily.get(day);
+    if (d) { d.a++; if (complete) d.b++; }
+    for (const [dim, keyFor] of Object.entries(labels)) {
+      const by = groups[dim], key = keyFor(entry);
+      if (!by.has(key)) by.set(key, steps.map(() => 0));
+      const n = by.get(key);
+      for (let i = 0; i < hits.length; i++) n[i]++;
+    }
+  }
+  const hasTail = h < length && !filter;
+  if (hasTail) {
+    const bridgeDays = new Map();
+    // The cohort denominator is all bridge actions, independently of the earlier head steps.
+    // People is the bridge denominator even when the head is measured in visits.
+    for (const unit of (funnel.count === "people" ? paths : units(rows, false))) {
+      const hit = unit.find(tests[bridge]);
+      if (!hit) continue;
+      const d = daily.get(hit.day);
+      if (d) d.all++;
+      if (mature(hit.day)) {
+        allBridge++;
+        bridgeDays.set(hit.day, (bridgeDays.get(hit.day) || 0) + 1);
+      }
+    }
+    for (let i = h; i < length; i++) {
+      let seen = 0;
+      const ages = new Map();
+      for (const r of data.tail) {
+        if (steps[i].kind !== "event" || r.event !== steps[i].key) continue;
+        dated[i] = true;
+        if (!daily.has(r.day)) continue;
+        if (r.age > within) { late[i] += r.n; continue; }
+        if (!mature(r.day)) { open[i] += r.n; continue; }
+        if (!bridgeDays.has(r.day)) continue;
+        seen += r.n;
+        if (i === length - 1) {
+          daily.get(r.day).tail += r.n;
+          ages.set(r.age, (ages.get(r.age) || 0) + r.n);
+        }
+      }
+      counts[i] = seen;
+      if (seen && i === length - 1) {
+        let n = 0;
+        for (const [age, count] of [...ages].sort(([a], [b]) => a - b)) {
+          n += count;
+          if (n >= seen / 2) { tailMedian = age; break; }
+        }
+      }
+    }
+  }
+  const numerator = counts[length - 1];
+  let converted = rate(counts[bridge], counts[0]);
+  if (hasTail) {
+    converted = null;
+    if (maturedStart && allBridge && dated.slice(h).every(Boolean)) {
+      if (length === h + 1 && numerator > 0) converted = (maturedBridge / maturedStart) * Math.min(1, numerator / allBridge);
+      // Dated events have no shared identity. Zero counts can rule out a sequence, but
+      // positive counts for several dated steps cannot establish that anyone did them in order.
+      if (!data.cut && !data.sampled && counts.slice(h).includes(0)) converted = 0;
+    }
+  }
+  return { counts, groups, gaps: gaps.map(median), daily: [...daily.values()], left, dated, late, open, allBridge, maturedStart, maturedBridge, tailMedian, converted };
+}
+
+export function funnelStats(data, funnel, filter = null) {
+  const datedSteps = new Set(data.tail.map((r) => r.event));
+  const firstDated = funnel.steps.findIndex((s, i) => i > 0 && s.kind === "event" && datedSteps.has(s.key));
+  // A server event without a date cannot join a daily visitor. Keep it visible as a tail step
+  // if the funnel asks for a cohort window, so the owner can see which dates are missing.
+  const firstServer = funnel.steps.findIndex((s, i) => i > 0 && s.kind === "event" && s.key === "paid");
+  const seam = firstDated === -1 ? firstServer : firstServer === -1 ? firstDated : Math.min(firstDated, firstServer);
+  const bridge = seam >= 1 ? seam - 1 : funnel.steps.length - 1;
+  if (bridge < 0) return null;
+  const current = period(data, funnel, data.current, data.days, bridge, filter);
+  const before = !filter && data.before ? period(data, funnel, data.before, data.beforeDays, bridge, null) : null;
+  return { ...current, before, bridge, approximate: bridge < funnel.steps.length - 1 || data.sampled || data.unlinked || data.cut };
+}
+
+export function funnelCatalog(data, step) {
+  const items = new Map();
+  const days = new Set(data.days), end = data.running ? data.current[1] : Infinity;
+  const add = (kind, key, n, amount = false) => {
+    if (!key) return;
+    const k = id({ kind, key });
+    const row = items.get(k) || { kind, key, name: key, n: 0, amount: false };
+    row.n += n;
+    row.amount ||= amount;
+    items.set(k, row);
+  };
+  if (step) {
+    const test = matching(step);
+    return data.rows.some((r) => inPeriod(r, days, end) && test(r)) ||
+      step.kind === "event" && data.tail.some((r) => r.event === step.key && days.has(r.day));
+  }
+  for (const r of data.rows) if (inPeriod(r, days, end)) add(r.event ? "event" : "page", r.event || r.path, r.n || 1, r.money);
+  for (const r of data.tail) if (days.has(r.day)) add("event", r.event, r.n, r.money);
+  return [...items.values()].sort((a, b) => b.n - a.n || a.key.localeCompare(b.key));
+}
+
+export function funnelSuggestions(data) {
+  const list = funnelCatalog(data), pages = list.filter((s) => s.kind === "page").slice(0, 4), events = list.filter((s) => s.kind === "event").slice(0, 6);
+  const shells = [];
+  const signup = events.find((s) => s.key === "signup"), paid = events.find((s) => s.key === "paid");
+  if (signup && paid) shells.push([signup, paid]);
+  for (const e of events) for (const p of pages) shells.push([p, e]);
+  if (pages.length > 1) shells.push(pages.slice(0, 2));
+  if (events.length > 1 && !shells.some((s) => s[0] === events[0] && s[1] === events[1])) shells.push(events.slice(0, 2));
+  return shells.slice(0, 12).map((steps, i) => {
+    const f = { name: steps.map((s) => s.name).join(" → ").slice(0, 72), steps, count: "people",
+      within: data.tail.some((r) => r.event === steps[1].key && r.age > 0) ? 7 : 0 };
+    const stats = funnelStats(data, f);
+    return { ...f, counts: stats.counts, score: i === 0 && signup && paid ? Infinity : stats.counts[1] };
+  }).filter((f) => f.score > 0).sort((a, b) => b.score - a.score).slice(0, 3);
+}
+
+// What the empty Funnels screen offers for one site:
+//   "events": the site sends events → its most common path, grown to up to 3 steps (the ghost card)
+//   "pages":  no events yet → the most common page-only path (Start with pages + the track() snippet)
+//   null:     nothing to start from yet (no two steps that follow each other)
+export function funnelStart(data, max = 3) {
+  if (!data) return null;
+  const list = funnelCatalog(data);
+  const events = list.filter((s) => s.kind === "event").slice(0, 6), pages = list.filter((s) => s.kind === "page").slice(0, 6);
+  const kind = events.length ? "events" : "pages";
+  const dated = (steps) => steps.some((s) => data.tail.some((r) => r.event === s.key && r.age > 0));
+  const counts = (steps) => funnelStats(data, { steps, count: "people", within: dated(steps) ? 7 : 0 })?.counts || [];
+  let best = null;
+  const offer = (steps) => {
+    const c = counts(steps), n = c[c.length - 1] || 0;
+    if (n > 0 && (!best || n > best.counts[best.counts.length - 1])) best = { steps, counts: c };
+  };
+  if (kind === "events") { const top = funnelSuggestions(data)[0]; if (top) best = { steps: top.steps, counts: counts(top.steps) }; }
+  else for (const a of pages) for (const b of pages) if (a !== b) offer([a, b]);
+  if (!best || !(best.counts[1] > 0)) return null;
+  // Grow the path while a next step still keeps at least 1% of the people who started.
+  const pool = kind === "events" ? events : pages;
+  while (best.steps.length < max) {
+    const base = best, floor = Math.max(1, base.counts[0] * 0.01);
+    best = null;
+    for (const s of pool) if (!base.steps.some((x) => x.kind === s.kind && x.key === s.key)) offer([...base.steps, s]);
+    if (!best || best.counts[best.counts.length - 1] < floor) { best = base; break; }
+  }
+  return { kind, steps: best.steps.map(({ kind, key }) => ({ kind, key, name: key })), counts: best.counts, count: "people", within: dated(best.steps) ? 7 : 0 };
+}

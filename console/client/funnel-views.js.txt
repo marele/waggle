@@ -1,0 +1,698 @@
+export function funnelViews(page, {
+  $, app, api, at, backHeader, cache, cap, ctry,
+  dk, esc, fURL, fmt, go, link, LFK, loadDeploys, mark, marksFor,
+  nice, NOF, plural, qs, rangeBar, rememberFunnelScope, reqMode, retryBtn, rows,
+  schedule, setDock, showToast, sizes, source, X,
+}) {
+  // Drafts and group numbers stay in this tab.
+  let FUNNEL, draft = null, cleanDraft = "", demoFunnels = [], fdim = "source", fpinned = null, fhover = null, fleft = null;
+  let fHintOpen = false, undoStep = null, fSaving = false, fEditFrom = "", fModel = null, fVisit = null, fSuggestions = [], fStart = null;
+  let demoSeeded = false;
+  const fList = (v) => {
+    if (v.demo == null) return v.funnels || [];
+    if (!demoSeeded && Array.isArray(v.funnels)) { demoSeeded = true; demoFunnels = structuredClone(v.funnels); } // the demo's saved funnels; edits stay in this tab
+    return demoFunnels;
+  };
+  const fPick = (v) => fList(v).find((f) => f.id === page.query.fid) || (!page.query.fid && !page.query.site ? fList(v)[0] : null);
+  const fStep = (s) => s.kind + ":" + s.key;
+  const fRate = (a, b) => b > 0 ? a / b : null;
+  const fTint = (f) => "var(--s" + (f.colour + 1) + ")";
+  const fButton = (action, label, attrs = "") => `<button class="btn" type="button" data-f-action="${action}" ${attrs}>${label}</button>`;
+  const fDuration = (ms) => ms >= 864e5 ? plural(Math.round(ms / 864e5), "day", "days") : ms >= 3600e3 ? plural(Math.round(ms / 3600e3), "hour", "hours") : ms >= 60e3 ? `${Math.round(ms / 60e3)} min` : `${Math.round(ms / 1000)} sec`;
+  const fData = (v, f) => v.chosen === f?.site ? v.funnel : null;
+  const fDimension = (dim, key) => dim === "source" ? source(key) : dim === "country" ? ctry(key) : cap(key || "unknown");
+  const fMature = (day, today, within) => Date.parse(today) - Date.parse(day) > within * 864e5;
+
+  const FI = {
+    pen: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.5l2 2-7 7H3.5v-2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+    plus: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    chv: '<svg class="chv" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    x: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    ck: '<svg class="ck" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    spark: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v2M8 11.5v2M2.5 8h2M11.5 8h2M4.2 4.2l1.4 1.4M10.4 10.4l1.4 1.4M4.2 11.8l1.4-1.4M10.4 5.6l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    funnel: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14l-5 6v5l-4 2v-7Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+    copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 10.5V4a1 1 0 0 1 1-1h6.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
+    hdl: '<svg viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><circle cx="6" cy="4" r="1.1"/><circle cx="10" cy="4" r="1.1"/><circle cx="6" cy="8" r="1.1"/><circle cx="10" cy="8" r="1.1"/><circle cx="6" cy="12" r="1.1"/><circle cx="10" cy="12" r="1.1"/></g></svg>',
+  };
+  // Percent the way the reference writes it: one decimal under 10%, whole numbers above.
+  const fPct = (r) => r == null || !Number.isFinite(r) ? "–" : (r * 100 < 10 ? (r * 100).toFixed(1) : String(Math.round(r * 100))) + "%";
+  const fWhole = (r) => r == null || !Number.isFinite(r) ? null : Math.round(r * 100);
+  const fN = (n) => Number(n || 0).toLocaleString("en-US"); // funnels show whole counts, as the reference does
+  const lower = (s) => String(s).toLowerCase();
+  // "vs the 30 days before" → "the 30 days before" (headline) and "30 days before" (legend)
+  const fBefore = (v) => (v.range.versus || "").replace(/^vs /, "");
+  const fBeforeShort = (v) => { const t = fBefore(v).replace(/^the /, ""); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const fRangeText = (v) => v.range.label.charAt(0).toLowerCase() + v.range.label.slice(1);
+  // A short human name for a suggested funnel: "/pricing" → "Pricing", "signup_started" → "signup started"
+  const fWord = (s, first) => {
+    const w = s.kind === "page" ? (s.key === "/" ? "home" : s.key.split("/").filter(Boolean)[0]?.replace(/\*/g, "") || s.key) : s.key.replace(/_/g, " ");
+    return first ? w.charAt(0).toUpperCase() + w.slice(1) : w;
+  };
+  const fSuggestName = (steps) => `${fWord(steps[0], true)} to ${fWord(steps[steps.length - 1], false)}`.slice(0, 72);
+  // Step names on the empty state and in the funnel it makes: "Saw /pricing", "Signup started"
+  const fStepName = (s) => s.kind === "page" ? "Saw " + s.key : cap(s.key.replace(/_/g, " "));
+  // "2,480 saw /pricing", "41 paid", "612 signup started"
+  const fDid = (s, n) => fN(n) + " " + (s.kind === "page" ? "saw " + s.key : s.key.replace(/_/g, " "));
+  const fSiteMenu = (v) => v.all.length > 1 ? `<button class="fe-site" type="button" data-f-action="esite" aria-haspopup="menu" aria-expanded="false">${mark(v.chosen, "xs")}<span>${esc(v.chosen)}</span>${FI.chv}</button>` : "";
+
+  // The empty state: a faded funnel behind one card with the most common path (events, or pages on a site that sends none yet).
+  function fEmptyStart(v, p) {
+    const n = p.steps.length, first = p.counts[0], last = p.counts[n - 1];
+    const ghost = [100, 58, 36, 18, 8].map((h) => `<div class="fe-gcol"><span class="fe-gl"></span><span class="fe-gl w2"></span><div class="fe-gb"><i data-h="${h}"></i></div></div>`).join("");
+    const pc = (i) => first > 0 ? Math.max(0, Math.min(100, (p.counts[i] / first) * 100)).toFixed(2) + "%" : "0%";
+    const cols = p.steps.map((st, i) => `<div class="fe-mc"><p class="nm"><span class="no">${i + 1}</span><span class="tx">${esc(st.name)}</span></p><p class="ct">${fN(p.counts[i])}</p>
+      <div class="fe-bar">${i ? `<b data-p="${pc(i - 1)}"></b>` : ""}<i data-p="${pc(i)}"></i></div></div>`).join("");
+    return `<div class="fv empty">${fHeader(v, null, true)}<section class="card fe-ghost">
+      <div class="fe-gcols" aria-hidden="true">${ghost}</div>
+      <div class="fe-card"><div class="fe-ico">${FI.funnel}</div><h2>Make your first funnel</h2>
+        <p class="fe-sec">See where people drop off between two steps on your site. Waggle has already seen one path you could start from.</p>
+        <div class="fe-well">${fSiteMenu(v)}<p class="fe-hl">about ${fPct(first ? last / first : null)} made it · <span>${esc(fDid(p.steps[0], first))}, ${esc(fDid(p.steps[n - 1], last))}</span></p>
+          <div class="fe-mcols" data-n="${n}">${cols}</div></div>
+        <div class="fe-acts"><button class="btn pri lg" type="button" data-f-action="usepath">Use this path</button><button class="btn lg" type="button" data-f-action="new">Start from scratch</button></div>
+      </div></section></div>`;
+  }
+
+  // The event lines a pages-only site can add, coloured for the code box; plain text for Copy.
+  function fEventCode(v) {
+    const col = v.collector || "https://YOUR-COLLECTOR", sp = (c, t) => `<span class="${c}">${esc(t)}</span>`;
+    const server = `{"site":"${v.chosen}","event":"paid","amount":`;
+    return {
+      code: `${sp("c", "// after someone signs up")}\n${sp("f", "waggle")}.${sp("f", "track")}(${sp("s", '"signup"')});\n\n${sp("c", "// a payment, from your server, with your key")}\n${sp("k", "POST")} ${esc(col)}/e\n${sp("s", server)}${sp("n", "12")}${sp("s", "}")}`,
+      plain: `// after someone signs up\nwaggle.track("signup");\n\n// a payment, from your server, with your key\nPOST ${col}/e\n${server}12}`,
+    };
+  }
+  // A funnel built from pages on a site that sends no events: one quiet tip under the bars, until events arrive or it is hidden.
+  const fHintKey = (site) => "waggle-fhint:" + site;
+  const fHintHidden = (site) => { try { return localStorage.getItem(fHintKey(site)) === "1"; } catch { return false; } };
+  function fHint(v, f, raw) {
+    if (draft || !raw || f.steps.some((x) => x.kind !== "page") || fHintHidden(f.site)) return "";
+    if (FUNNEL.funnelCatalog(raw).some((x) => x.kind === "event")) return "";
+    const last = esc(f.steps[f.steps.length - 1].key), { code, plain } = fEventCode(v);
+    return `<div class="fhint${fHintOpen ? " open" : ""}"><span class="fhint-ic">${FI.spark}</span>
+      <p class="fhint-t">Pages show who opened ${last}, not who finished. <button class="fhint-l" type="button" data-f-action="hint" aria-expanded="${fHintOpen}">Count sign-ups and payments${FI.chv}</button></p>
+      <button class="fhint-x" type="button" data-f-action="hidehint" aria-label="Hide this tip">${FI.x}</button>
+      <div class="fhint-more"><p class="fe-sec">Add one line where it happens. The event shows up within a minute; then Edit funnel and swap ${last} for it.</p>
+        <div class="fe-snip"><div class="cbar"><span>Your page</span><button class="btn" type="button" data-f-action="copy" data-text="${esc(plain)}">${FI.copy}<span>Copy</span></button></div><pre>${code}</pre></div>
+        <p class="fhint-n">Or ask your coding agent: “Add Waggle events for sign-up and payment to my site.” It knows how from the repo’s AGENTS.md.</p></div></div>`;
+  }
+
+  function fHeader(v, f, start = false) {
+    const sub = `<span id="funnel-window"></span>`;
+    if (draft) return `<header class="bhead"><div><h1><i class="sw" data-c="${fTint(f)}"></i><input class="ttlf" aria-label="Funnel name" data-f-name maxlength="72" value="${esc(f.name)}"></h1>
+      <p class="built">${esc(f.site)} · ${sub} · ${esc(fRangeText(v))}</p></div>
+      <div class="hacts"><span class="lab">Editing · numbers update as you go</span>${fButton("cancel", "Cancel")}<button class="btn pri" type="button" data-f-action="save" data-f-save disabled>Save funnel</button></div></header>`;
+    if (!f && start) return `<header class="bhead"><div><h1>Funnels</h1><p class="built">${esc(fRangeText(v))}</p></div></header>`;
+    if (!f) return `<header class="bhead"><div><h1>Funnels</h1><p class="built">Nothing set up yet · ${esc(fRangeText(v))}</p></div>
+      <div class="hacts">${v.all.length ? fButton("new", FI.plus + "New funnel") : ""}</div></header>`;
+    return `<header class="bhead"><div><h1><button class="fpick funnel-title" type="button" data-f-action="picker" aria-haspopup="menu" aria-expanded="false"><i class="sw" data-c="${fTint(f)}"></i><span>${esc(f.name)}</span>${FI.chv}</button></h1>
+      <p class="built">${esc(f.site)} · ${sub} · ${esc(fRangeText(v))}</p></div>
+      <div class="hacts">${fButton("edit", FI.pen + "Edit funnel", 'title="Edit funnel (E)"')}</div></header>`;
+  }
+
+  function funnelView(v) {
+    const f = draft || fPick(v);
+    document.body.classList.toggle("funnel-editing", !!draft);
+    if (!v.all.length) return `<div class="fv">${fHeader(v, null)}<section class="card state"><h3>Add a site first</h3><p>Funnels use pages and events from one site.</p><div class="acts"><a class="btn" href="/?v=settings" data-nav>Settings</a></div></section></div>`;
+    if (!f) {
+      fStart = v.funnel ? FUNNEL.funnelStart(v.funnel) : null;
+      if (fStart) fStart = { ...fStart, name: fSuggestName(fStart.steps), steps: fStart.steps.map((x) => ({ ...x, name: fStepName(x) })) };
+      if (fStart) return fEmptyStart(v, fStart);
+      fSuggestions = v.funnel ? FUNNEL.funnelSuggestions(v.funnel).map((s) => ({ ...s, name: fSuggestName(s.steps) })) : [];
+      return `<div class="fv empty">${fHeader(v, null)}<section class="funnel-empty">
+        <div class="card state wide"><h3>Make your first funnel</h3><p>A funnel follows people on one site. Pick the site, then start from a funnel Waggle has already seen there. You can rename, reorder or remove any step after.</p></div>
+        ${v.all.length > 1 ? `<div class="sitepk"><span class="lb2">Which site?</span><div class="seg">${v.all.map((s) => `<button type="button" data-f-action="suggestsite" data-site="${esc(s)}" aria-pressed="${s === v.chosen}">${esc(s)}</button>`).join("")}</div></div>` : ""}
+        ${fSuggestions.length ? `<div class="grid3">${fSuggestions.map((s, i) => `<div class="card pc sug"><div class="hd">${esc(s.name)}</div>
+          <span class="chain">${s.steps.map((x) => esc(x.key)).join(" → ")}</span><span class="nums2">${s.counts.map(fN).join(" → ")} in the ${esc(fRangeText(v))}</span>${fButton("use", "Use this", `data-i="${i}"`)}</div>`).join("")}</div>` :
+          '<p class="empty">Suggestions appear when Waggle sees steps that go together on this site.</p>'}
+        <p class="fscratch">${fButton("new", FI.plus + "Start from scratch")}</p></section></div>`;
+    }
+    return `<div class="fv${draft ? " editing" : ""}">${fHeader(v, f)}<div class="fwrap"><div id="funnel-results"></div>${draft ? '<aside class="card erail funnel-rail" aria-label="Edit funnel"></aside>' : ""}</div></div>`;
+  }
+
+  function fDetail(traces, f, num) {
+    if (!traces) return "";
+    const rank = (key) => {
+      const vals = new Map();
+      for (const t of traces) {
+        const k = key(t); vals.set(k, (vals.get(k) || 0) + 1);
+      }
+      return [...vals].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    };
+    const bySource = rank((t) => t.entry.utm ? "utm:" + t.entry.utm : t.entry.ref);
+    const byPage = rank((t) => t.unit.findLast((r) => !r.event)?.path || "");
+    const byDevice = rank((t) => t.entry.device);
+    const boards = [
+      ["Came from", bySource, (s) => source(s)], ["Last page they saw", byPage, (s) => s || "Unknown"],
+      ["Device", byDevice, (s) => cap(s || "unknown")],
+    ];
+    return `<div class="grid3">${boards.map(([title, list, lab]) => `<div class="bk"><div class="hd">${title}</div>${rows(list, { lab: (s) => esc(lab(s)), c: fTint(f), whole: num }) || '<p class="empty">Nobody</p>'}</div>`).join("")}</div>`;
+  }
+
+  function fSummary(v, f, raw, stats, filtered, whole = stats) {
+    const s = f.steps, iLast = s.length - 1, b = stats.bridge, cohort = b < iLast;
+    const tail = cohort && !filtered;
+    const show = s.length, cut = filtered && cohort ? b : iLast; // a group can't be split after the seam
+    const L = cut, ending = s[iLast];
+    const dirty = draft && JSON.stringify(draft) !== cleanDraft;
+    const c = stats.counts, n0 = c[0];
+    const before = !dirty && !filtered && stats.before, legendBefore = !dirty && whole.before;
+    // the share of everyone each bar stands for; after the seam, the bridge share times the later rate
+    const allDays = whole.daily.reduce((a, d) => a + d.all, 0);
+    const share = (st, i) => !tail || i <= b ? fRate(st.counts[i], st.counts[0]) || 0 : (fRate(st.counts[b], st.counts[0]) || 0) * Math.min(1, fRate(st.counts[i], st.allBridge) || 0);
+    const rateOf = (st, i) => i ? fRate(st.counts[i], tail && i === b + 1 ? st.allBridge : st.counts[i - 1]) : null;
+    const rates = c.map((_, i) => i <= cut ? rateOf(stats, i) : null);
+    const prevRates = before ? before.counts.map((_, i) => rateOf(before, i)) : null;
+    let worst = -1;
+    for (let i = 1; i <= cut; i++) if (rates[i] != null && rates[i] < 1 && (worst < 0 || rates[i] < rates[worst])) worst = i; // a step nobody left isn’t the worst
+    const lastName = esc(lower(ending.name)), cutName = esc(lower(s[L].name));
+    const conv = tail ? stats.converted : fRate(c[L], n0);
+    const about = stats.approximate ? "about " : "";
+    const median = tail && !dirty && stats.tailMedian != null ? ` · median ${stats.tailMedian ? plural(stats.tailMedian, "day", "days") : "under a day"} to ${ending.kind === "event" && ending.key === "paid" ? "pay" : lastName}` : "";
+    const was = dirty ? " · with these steps" : before ? `<span class="hide-s"> · ${fN(before.counts[L])} ${lastName} ${esc(fBefore(v))}</span>` : "";
+    const group = filtered && esc(fDimension(filtered.dim, filtered.key));
+    const head = filtered ? cohort ? `${group} · ${fPct(fRate(c[b], n0))} reached ${esc(lower(s[b].name))} <em>· ${fN(c[b])} of ${fN(n0)} · no split after ${esc(s[b].name)}</em>` :
+      `${group} · ${fPct(conv)} converted <em>· ${fN(c[L])} of ${fN(n0)}</em>` :
+      tail ? `${conv == null ? "Waiting for conversion data" : `${about}${fPct(conv)} converted`} <em>· ${fN(n0)} started, ${fN(c[L])} ${lastName}${median}${was}</em>` :
+      `${about}${fPct(conv)} converted <em>· ${fN(c[L])} of ${fN(n0)}${was}</em>`;
+    const cols = s.slice(0, show).map((st, i) => {
+      const n = c[i], r = rates[i], cv = fWhole(r), pv = prevRates ? fWhole(prevRates[i]) : null;
+      const tailStep = tail && i > b, nod = tailStep && !stats.dated[i], off = i > cut;
+      const delta = i && cv != null && pv != null ? `<span class="${cv >= pv ? "up" : "down"}">${cv >= pv ? "↑" : "↓"} from ${pv}%</span>` : "";
+      const made = i && cv != null ? `<span class="pill mob${i === worst ? " worst" : ""}">${cv}% made it</span>` : "";
+      const cvr = off ? '<span class="ns2">No split here</span>' : nod ? '<span class="ns">No start date yet</span>' : cohort && i === b ? `${made}<span class="bn">through this funnel · ${fN(allDays)} in all</span>` : made + delta;
+      const gap = !i || dirty ? "" : tail && i === b + 1 ? (stats.tailMedian == null ? "" : `median ${stats.tailMedian ? plural(stats.tailMedian, "day", "days") : "under a day"} after ${esc(lower(s[b].name))}`) :
+        stats.gaps[i] != null ? fDuration(stats.gaps[i]) + " after the step before" : "";
+      const p = share(stats, i), hatch = i ? share(stats, i - 1) : 0;
+      const old = before && !tailStep ? Math.min(1, fRate(before.counts[i], before.counts[0]) || 0) : null;
+      const next = i < cut ? i + 1 : -1;
+      const left = next < 0 ? 0 : tail && i === b ? Math.max(0, stats.allBridge - c[next]) : Math.max(0, n - c[next]);
+      const foot = off || (next < 0 && i < iLast) ? `<span class="lost">${i === iLast ? `about – of everyone ${lastName}` : "&nbsp;"}</span>` : next >= 0 ? `<button class="lost${next === worst ? " worst" : ""}${fleft === i ? " on" : ""}" type="button" data-f-action="left" data-i="${i}" aria-expanded="${fleft === i}">${fN(left)} left here →</button>` :
+        `<span class="lost">${tail ? about : ""}${fPct(conv)} of everyone ${cutName}</span>`;
+      return `<div class="ec funnel-step${fleft != null && fleft !== i ? " dim" : ""}${cohort && i === b + 1 ? " seam" : ""}${nod || off ? " na" : ""}">
+        ${i && cv != null && !off ? `<span class="pill arr chip${i === worst ? " worst" : ""}">${cv}% →</span>` : ""}<span class="hd2"><span class="no">${i + 1}</span><span class="nm">${esc(st.name)}</span></span><span class="ct">${nod || off ? "–" : fN(n)}</span>
+        <span class="cvr">${cvr}</span>
+        <button class="bar" type="button"${next >= 0 ? ` data-f-action="left" data-i="${i}"` : " disabled"}><span class="vh">${next >= 0 ? `Who left after ${esc(st.name)}` : esc(st.name)}</span>${gap ? `<span class="pill tm">${gap}</span>` : ""}${i && !off ? `<b data-p="${(hatch * 100).toFixed(2)}%"></b>` : ""}${old != null ? `<u data-q="${(old * 100).toFixed(2)}%"></u>` : ""}${off ? "" : `<i data-p="${(p * 100).toFixed(2)}%"></i>`}</button>
+        ${foot}</div>`;
+    }).join("");
+    let leftPanel = "";
+    if (fleft != null && fleft < cut) {
+      const i = fleft, nx = i + 1, X = `<button class="btn sq ico" type="button" data-f-action="closeleft" aria-label="Close who left">${FI.x}</button>`;
+      if (tail && i >= b) {
+        const left = i === b ? Math.max(0, stats.allBridge - c[nx]) : Math.max(0, c[i] - c[nx]);
+        leftPanel = `<div class="wl funnel-left"><div class="whd"><h3>${fN(left)} ${esc(lower(s[i].name))} and never ${esc(lower(s[nx].name))} <em>· counted by sign-up day, so Waggle can’t say who they were</em></h3>${X}</div></div>`;
+      } else {
+        const trace = stats.left[i] || [];
+        const late = tail ? 0 : stats.late[nx] || 0;
+        leftPanel = `<div class="wl funnel-left"><div class="whd"><h3>${fN(trace.length)} ${esc(lower(s[i].name))} and never ${esc(lower(s[nx].name))} <em>· the same day; anyone who came back on a later day counts as new${late ? ` · ${fN(late)} came back after the window` : ""}</em></h3>${trace.length ? fButton("visits", "Open in Visits →") : ""}${X}</div>${fDetail(trace, f, trace.length)}</div>`;
+      }
+    }
+    const legend = `<span class="legend"><span><i class="h"></i>Left since the step before</span>${legendBefore ? `<span><i class="d"></i>${esc(fBeforeShort(v))}</span>` : ""}</span>`;
+    return `<section class="card hero funnel-hero" data-c="${fTint(f)}"><div class="lab"><span>${filtered ? `Only ${filtered.dim === "source" ? "visitors from " : ""}${group}` : `Converted, start to ${lastName}`}</span>${legend}</div>
+      <h2>${head}</h2>
+      <div class="ecols" data-n="${show}">${cols}</div>
+      ${cohort ? `<p class="seamnote"><b>After ${esc(s[b].name)}:</b> counted by sign-up day, not followed person by person. Sign-ups from the last ${plural(f.within, "day", "days")} are still counting and stay out of the rate.</p>` : ""}
+      ${leftPanel}${fHint(v, f, raw)}</section>`;
+  }
+
+  function fBreakdown(f, stats) {
+    const end = stats.bridge, name = esc(f.steps[end].name), all = fRate(stats.counts[end], stats.counts[0]) || 0;
+    const cohort = end < f.steps.length - 1;
+    const group = [...stats.groups[fdim]].sort((a, b) => (fRate(b[1][end], b[1][0]) || 0) - (fRate(a[1][end], a[1][0]) || 0)).slice(0, 40);
+    return `<div class="card tbl funnel-breakdown"><div class="hd"><span>Started → ${esc(lower(f.steps[end].name))}</span><div class="seg">${["source", "country", "device"].map((x) =>
+      `<button type="button" data-f-action="dim" data-dim="${x}" aria-pressed="${fdim === x}">${cap(x)}</button>`).join("")}</div></div>
+      <table><thead><tr><th>${cap(fdim)}</th><th>Started</th><th>${name}</th><th>Converted</th></tr></thead><tbody>${group.map(([k, counts]) => {
+        const r = fRate(counts[end], counts[0]) || 0, delta = r - all;
+        return `<tr${fpinned === k ? ' class="on"' : ""}><td><button class="fgroup funnel-group" type="button" data-f-group="${esc(k)}" aria-pressed="${fpinned === k}">${esc(fDimension(fdim, k))}</button></td><td>${fN(counts[0])}</td><td>${fN(counts[end])}</td><td>${fPct(r)} <span class="pill ${delta >= 0 ? "up" : "down"}">${delta >= 0 ? "+" : "−"}${(Math.abs(delta) * 100).toFixed(1)}</span></td></tr>`;
+      }).join("")}</tbody></table>${group.length ? `<p class="tnote">Point at a row to see its funnel above.${cohort ? ` Splits stop at ${name}.` : ""}</p>` : '<p class="tnote">No groups in this range.</p>'}</div>`;
+  }
+
+  // Conversion per day: the whole funnel's 7-day average, deploy pins as dotted lines with their
+  // labels stacked so they never overlap. After the seam, days still inside the window are hatched.
+  function fPlot(v, f, raw, stats) {
+    const svg = $("#funnel-chart");
+    if (!svg) return;
+    const tail = stats.bridge < f.steps.length - 1;
+    const days = stats.daily;
+    const ripe = (d) => !tail || fMature(d.day, raw.today, f.within);
+    const vals = days.map((d, i) => {
+      if (!ripe(d)) return null;
+      const sum = days.slice(Math.max(0, i - 6), i + 1).filter(ripe).reduce((a, x) => [a[0] + x.a, a[1] + x.b, a[2] + x.all, a[3] + x.tail], [0, 0, 0, 0]);
+      return 100 * (fRate(sum[1], sum[0]) || 0) * (tail ? Math.min(1, fRate(sum[3], sum[2]) || 0) : 1);
+    });
+    const known = vals.filter((x) => x != null);
+    const H = 176, W = svg.clientWidth || 600, n = days.length;
+    const head = $("#funnel-chart-h");
+    if (!known.length || n < 2) { svg.innerHTML = ""; if (head) head.textContent = "–"; return; }
+    const top = Math.max(...known), mx = Math.max(1, Math.ceil(top * 1.15)), stp = mx > 8 ? Math.ceil(mx / 4) : 1;
+    const x = (i) => i / (n - 1) * W, y = (value) => H - 20 - value / mx * (H - 52);
+    let o = "";
+    if (tail) {
+      const first = days.findIndex((d) => !ripe(d));
+      if (first >= 0) {
+        const x0 = x(Math.max(0, first - 1));
+        o += `<defs><pattern id="fhatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4" stroke="#edeef024" stroke-width="1"/></pattern></defs><rect x="${x0}" y="8" width="${W - x0}" height="${H - 28}" fill="url(#fhatch)" opacity=".5"/><text x="${x0 + 8}" y="STILLY" fill="var(--ter)">still counting</text>`;
+      }
+    }
+    for (let t = 0; t <= mx; t += stp) o += `<line x1="0" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width=".5"/><text x="${W}" y="${y(t) - 4}" text-anchor="end" fill="var(--ter)">${t}%</text>`;
+    loadDeploys(v);
+    const pins = [...marksFor(page.deploys.marks, [f.site], days.map((d) => d.day), false, v.timezone)].sort((a, b) => a[0] - b[0]);
+    pins.forEach(([i, marks], j) => {
+      const title = marks.length > 1 ? plural(marks.length, "deploy", "deploys") : marks[0].type === "pages" ? "Pages deploy" : "Worker deploy";
+      const label = `${title} · ${nice(days[i].day)}`, right = x(i) > W * 0.6 || x(i) + 8 + label.length * 6.6 > W - 36; // never run into the % axis
+      o += `<line x1="${x(i)}" x2="${x(i)}" y1="${20 + j * 16}" y2="${H - 20}" stroke="var(--sec)" stroke-width="1" stroke-dasharray="2 3"/><text x="${right ? Math.min(x(i) - 8, W - 36) : x(i) + 8}" text-anchor="${right ? "end" : "start"}" y="${12 + j * 16}" fill="var(--sec)">${esc(label)}</text>`;
+    });
+    let d = "", pen = false;
+    vals.forEach((value, i) => { if (value == null) { pen = false; return; } d += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(value).toFixed(1); pen = true; });
+    o += `<path d="${d}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-linejoin="round"/>`;
+    for (const [i] of pins) if (vals[i] != null) o += `<circle cx="${x(i)}" cy="${y(vals[i])}" r="4" fill="var(--sheet)" stroke="var(--sec)" stroke-width="1.5"/>`;
+    [0, Math.floor((n - 1) / 2), n - 1].forEach((i, k) => { o += `<text x="${k / 2 * W}" y="${H}" text-anchor="${["start", "middle", "end"][k]}" fill="var(--ter)">${esc(nice(days[i].day))}</text>`; });
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.innerHTML = o.replace("STILLY", String(Math.max(52, 28 + pins.length * 16))); // below the stacked deploy labels
+    if (head) head.textContent = `${known[0].toFixed(1)}% → ${known[known.length - 1].toFixed(1)}%`;
+  }
+
+  function fResults(v, mode) {
+    const host = $("#funnel-results"), f = draft || fPick(v);
+    if (!host || !f) return;
+    const raw = fData(v, f);
+    const win = $("#funnel-window");
+    if (f.steps.length < 2) {
+      fModel = null;
+      if (win) win.textContent = "add two steps";
+      host.innerHTML = `<section class="card hero funnel-hero"><div class="lab"><span>Converted</span></div><h2>– <em>· nothing to count yet</em></h2>
+        <div class="fneed"><b>${f.steps.length ? "Add one more step" : "Add two steps"}</b><span>A funnel needs at least two steps that ${esc(f.site)} sends.</span></div></section>`;
+      return;
+    }
+    if (!raw) {
+      fModel = null;
+      host.innerHTML = '<section class="card state"><h3>Loading steps…</h3></section>';
+      return;
+    }
+    let stats;
+    if (mode === "hover" && fModel?.raw === raw && fModel.f === f) stats = fModel.stats;
+    else stats = FUNNEL.funnelStats(raw, f);
+    const group = fhover ?? fpinned;
+    const filter = group != null ? { dim: fdim, key: group } : null;
+    const subset = filter ? FUNNEL.funnelStats(raw, f, filter) : stats;
+    fModel = { raw, f, stats, subset, filter };
+    const seam = stats.bridge < f.steps.length - 1;
+    if (win) win.textContent = seam ? `same day up to ${f.steps[stats.bridge].name} · ${f.within ? "later steps within " + plural(f.within, "day", "days") : "later steps on the same day"}` : "all steps on the same day";
+    const summary = fSummary(v, f, raw, subset, filter, stats);
+    if (mode === "hover" && $("#funnel-summary")) {
+      $("#funnel-summary").innerHTML = summary;
+      sizes($("#funnel-summary"), false);
+      return;
+    }
+    const banner = raw.cut ? '<p class="banner">Too much activity for this range. These counts are incomplete. Pick a shorter range.</p>' :
+      raw.sampled ? '<p class="banner">Cloudflare sampled this range. Some steps may be missing.</p>' : "";
+    const note = seam && !stats.dated.slice(stats.bridge + 1).every(Boolean) ? "Waiting for events with a start date." :
+      stats.bridge < f.steps.length - 2 ? "Daily totals can’t show who completed several dated steps in order." :
+      seam && !stats.daily.some((d) => fMature(d.day, raw.today, f.within)) ? "These sign-ups are still counting." : "";
+    host.innerHTML = `${banner}<div id="funnel-summary">${summary}</div>
+      <section class="grid2 mt"><div class="card hero"><div class="lab"><span>Per day, 7-day average</span><span>Converted</span></div><h2 id="funnel-chart-h">–</h2>
+      ${note ? `<p class="empty">${note}</p>` : '<svg class="eline" id="funnel-chart" role="img" aria-label="Conversion per day with deploys"></svg><div class="legend"><span><i></i>Converted</span><span><i class="p"></i>Deploys</span></div>'}</div>
+      ${fBreakdown(f, stats)}</section>`;
+    host.querySelectorAll("[data-f-group]").forEach((el) => {
+      const row = el.closest("tr");
+      row.addEventListener("pointerenter", (e) => {
+        if (e.pointerType === "touch") return;
+        fhover = el.dataset.fGroup; fleft = null; row.classList.add("on"); fResults(v, "hover");
+      });
+      row.addEventListener("pointerleave", () => { if (fpinned !== el.dataset.fGroup) row.classList.remove("on"); if (fhover != null) { fhover = null; fResults(v, "hover"); } });
+      row.addEventListener("click", (e) => { if (!e.target.closest("[data-f-group]")) el.click(); });
+    });
+    sizes();
+  }
+
+  function fSummaryFromModel(v) {
+    const host = $("#funnel-summary");
+    if (!host || !fModel || fModel.f !== draft) return;
+    const { f, raw, stats, subset, filter } = fModel;
+    host.innerHTML = fSummary(v, f, raw, subset, filter, stats);
+    sizes(host, false);
+  }
+
+  function fRail(v) {
+    const rail = $(".funnel-rail");
+    if (!rail || !draft) return;
+    const data = fData(v, draft);
+    const catalog = data ? FUNNEL.funnelCatalog(data) : [];
+    const got = (s) => data && FUNNEL.funnelCatalog(data, s);
+    const unseen = draft.steps.filter((s) => !got(s)).length;
+    const canDate = data?.tail.some((r) => draft.steps.some((s, i) => i > 0 && s.kind === "event" && s.key === r.event));
+    const st = fModel && fModel.f === draft ? fModel.stats : null;
+    const bridge = st ? st.bridge : draft.steps.length - 1;
+    const kind = (s, i) => {
+      const amount = catalog.find((r) => fStep(r) === fStep(s))?.amount;
+      if (data && !got(s)) return `<span class="ns">Not seen on ${esc(draft.site)} yet</span>`;
+      if (st && i > bridge && !st.dated[i]) return '<span class="ns">No start date yet</span>';
+      if (st && i > bridge) return `<span>${esc(s.key)}${amount ? " · amount" : ""} · start date</span>`;
+      return `<span>${cap(s.kind)} · ${esc(s.key)}${amount ? ", with amount" : ""}</span>`;
+    };
+    const within = (n) => `<button type="button" data-f-action="within" data-val="${n}" aria-pressed="${draft.within === n}"${n && !canDate ? " disabled" : ""}>${n ? n + " days" : "Same day"}</button>`;
+    rail.innerHTML = `<div class="phd">${fButton("cancel", "Cancel")}<b>Edit funnel</b><button class="btn pri" type="button" data-f-action="save" data-f-save disabled>Save</button></div>
+      <div class="sitew"><div class="lb">Site</div><button class="btn sitef" type="button" data-f-action="site" aria-haspopup="menu" aria-expanded="false"><span>${esc(draft.site)}</span>${FI.chv}</button>
+        ${data && unseen ? `<p class="snote">${unseen === 1 ? "1 step isn’t" : unseen + " steps aren’t"} seen on ${esc(draft.site)} yet. ${unseen === 1 ? "It stays, and counts once the site sends it." : "They stay, and count once the site sends them."}</p>` : ""}</div>
+      <h3>Steps<span class="lab">drag to reorder</span></h3>
+      <div class="grp">${draft.steps.map((s, i) => `<div class="stp funnel-edit-step" data-f-index="${i}">
+        <button class="hdl" type="button" data-f-action="move" draggable="true" data-i="${i}" aria-label="Move ${esc(s.name)}. Arrow keys move it.">${FI.hdl}</button><span class="no">${i + 1}</span>
+        <span class="v2"><input class="nmf" data-f-step-name="${i}" maxlength="72" value="${esc(s.name)}" aria-label="Step ${i + 1} name">${kind(s, i)}</span>
+        <span class="cnt${st && st.counts[i] ? "" : " zero"}">${st && (i <= bridge || st.dated[i]) ? fN(st.counts[i]) : "–"}</span><button class="x2" type="button" data-f-action="remove" data-i="${i}" aria-label="Remove ${esc(s.name)}">${FI.x}</button></div>`).join("") || '<p class="empty">No steps yet. Add the first one below.</p>'}</div>
+      <div class="addw">${fButton("add", FI.plus + "Add a step", 'aria-haspopup="menu" aria-expanded="false"' + (draft.steps.length >= 10 ? " disabled" : ""))}</div>
+      <div><div class="lb">Later steps within</div><div class="seg full">${[0, 7, 30].map(within).join("")}</div>
+        <p class="whint">${canDate ? `Up to ${esc(draft.steps[bridge]?.name || "the last step")}, steps are matched on the same day. After it, they’re counted by sign-up day from the start date your site sends.` : 'Longer windows need a start date from your site on a step after signup. <a href="#" data-f-action="howdate">How →</a>'}</p></div>
+      <div><div class="lb">Count</div><div class="seg full">${["people", "visits"].map((n) => `<button type="button" data-f-action="count" data-val="${n}" aria-pressed="${draft.count === n}">${cap(n)}</button>`).join("")}</div></div>
+      <p class="ekeys"><span class="kk">Esc</span> cancel · <span class="kk">⌘S</span> save</p>`;
+    fSaveEnabled();
+  }
+
+  function fSaveEnabled() {
+    document.querySelectorAll("[data-f-save]").forEach((b) => { b.disabled = fSaving || JSON.stringify(draft) === cleanDraft; });
+  }
+
+  function fPaint() {
+    if (page.query.v !== "funnels" || !page.last || !FUNNEL) return;
+    fCloseMenu();
+    app.innerHTML = funnelView(page.last);
+    fResults(page.last);
+    fRail(page.last);
+    sizes();
+  }
+
+  function fCloseMenu() {
+    const menu = $("#funnel-menu");
+    if (!menu) return false;
+    menu.remove();
+    document.querySelectorAll('[data-f-action="picker"],[data-f-action="add"],[data-f-action="site"],[data-f-action="esite"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
+    return true;
+  }
+
+  function fMenu(anchor, kind) {
+    if (fCloseMenu()) return;
+    const menu = document.createElement("div");
+    menu.id = "funnel-menu";
+    menu.className = "fmenu";
+    menu.setAttribute("aria-label", kind === "picker" ? "Pick a funnel" : kind === "site" || kind === "esite" ? "Pick a site" : "Add a step");
+    anchor.setAttribute("aria-expanded", "true");
+    document.body.append(menu);
+    const box = anchor.getBoundingClientRect();
+    menu.style.left = Math.max(16, Math.min(innerWidth - 296, box.left)) + "px";
+    if (box.bottom + 250 < innerHeight) menu.style.top = box.bottom + 8 + "px";
+    else menu.style.bottom = Math.max(16, innerHeight - box.top + 8) + "px";
+    if (kind === "picker") {
+      const entries = fList(page.last), groups = [...new Set(entries.map((f) => f.site))];
+      menu.innerHTML = `<div class="ml">${groups.map((site) => (groups.length > 1 ? `<div class="mh">${esc(site)}</div>` : "") +
+        entries.filter((f) => f.site === site).map((f) => `<a class="mi${f.id === fPick(page.last)?.id ? " cur" : ""}" href="${esc(fURL({ fid: f.id, site: f.site }))}" data-nav><span class="l">${esc(f.name)}</span><span class="n">${f.steps.length} steps</span></a>`).join("")).join("")}
+        <div class="sep"></div><button class="mi" type="button" data-f-action="new"><span class="l">${FI.plus}New funnel</span></button></div>`;
+      menu.querySelector(".cur, button")?.focus();
+    } else if (kind === "site" || kind === "esite") {
+      const cur = kind === "site" ? draft.site : page.last.chosen;
+      menu.innerHTML = `<div class="ml">${page.last.all.map((x) => `<button class="mi${x === cur ? " cur" : ""}" type="button" data-f-site="${esc(x)}"><span class="l">${kind === "esite" ? mark(x, "sm") : ""}${esc(x)}</span>${x === cur ? FI.ck : ""}</button>`).join("")}</div>`;
+      menu.style.width = Math.max(200, box.width) + "px";
+      sizes(menu, false);
+      menu.querySelector(".cur")?.focus();
+    } else {
+      const data = fData(page.last, draft), catalog = data ? FUNNEL.funnelCatalog(data) : [];
+      menu.innerHTML = '<input class="field" id="funnel-search" aria-label="Search pages and events" placeholder="Search pages and events"><div class="ml" id="funnel-options"></div>';
+      const input = $("#funnel-search"), options = $("#funnel-options"), added = new Set(draft.steps.map(fStep));
+      const update = () => {
+        const needle = input.value.trim(), low = needle.toLowerCase();
+        const match = catalog.filter((s) => s.key.toLowerCase().includes(low)).slice(0, 50);
+        const manual = /^\/[^\s?#]{0,199}$/.test(needle) ? { kind: "page", key: needle } :
+          /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(needle) && needle.length <= 64 && needle !== "boot" ? { kind: "event", key: needle } : null;
+        const option = (s, n) => {
+          const used = added.has(fStep(s));
+          return `<button class="mi" type="button" data-f-option="${esc(s.kind)}" data-key="${esc(s.key)}"${used ? " disabled" : ""}>
+            <span class="l">${esc(s.key)}</span><span class="n">${used ? "In the funnel" : n}</span></button>`;
+        };
+        options.innerHTML = ["event", "page"].map((k) => {
+          const items = match.filter((s) => s.kind === k);
+          return items.length ? `<div class="mh">${k === "page" ? "Pages" : "Events seen on " + esc(draft.site)}</div>${items.map((s) => option(s, fmt(s.n))).join("")}` : "";
+        }).join("") + (manual && !match.some((s) => fStep(s) === fStep(manual)) ? option(manual, "Add") : "") ||
+          '<p class="empty">Type a path or an event name.</p>';
+      };
+      input.oninput = update;
+      input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); options.querySelector("button:not(:disabled)")?.click(); } };
+      update();
+      input.focus();
+    }
+  }
+
+  function fNew(v, suggestion) {
+    const site = page.query.newf ? v.chosen : fPick(v)?.site || v.chosen;
+    const f = { id: crypto.randomUUID(), name: "New funnel", site, colour: fList(v).length % 8, within: 0, count: "people", steps: [], ...suggestion };
+    delete f.counts; delete f.score;
+    return f;
+  }
+
+  function fEdit(f, isNew) {
+    fEditFrom = link(page.query);
+    draft = structuredClone(f);
+    cleanDraft = isNew ? "" : JSON.stringify(f);
+    fleft = fpinned = fhover = undoStep = null;
+    page.pause();
+    fPaint();
+    if (isNew) { const field = $("[data-f-name]"); field?.focus(); field?.select(); }
+  }
+
+  function fCancel() {
+    draft = undoStep = null;
+    $(".funnel-undo")?.remove();
+    if (fEditFrom && (page.failed || fEditFrom !== link(page.query))) go(fEditFrom);
+    else { fPaint(); schedule(); }
+  }
+
+  async function fSave(made = false) {
+    if (!draft || fSaving || JSON.stringify(draft) === cleanDraft) return;
+    if (draft.steps.length < 2) { showToast("err", "A funnel needs two steps", "Add another step, then save."); return; }
+    if (!draft.name.trim()) { showToast("err", "Give this funnel a name", "Enter a name and try again."); return; }
+    const f = structuredClone(draft);
+    const sourceView = page.last;
+    const mode = reqMode(page.query);
+    fSaving = true;
+    fSaveEnabled();
+    let why;
+    try {
+      if (page.last.demo != null) {
+        const i = demoFunnels.findIndex((x) => x.id === f.id);
+        if (i < 0) demoFunnels.push(f); else demoFunnels[i] = f;
+      } else {
+        const res = await api("/api/settings", { cache: "default", body: { op: "funnel", funnel: f }, signal: AbortSignal.timeout(15000) });
+        const body = await res.json();
+        if (!res.ok) { why = body.why; throw 0; }
+        sourceView.funnels = body.settings.funnels;
+        rememberFunnelScope(mode, sourceView);
+      }
+    } catch {
+      showToast("err", "Couldn’t save the funnel", why || "Try again in a moment.");
+      return;
+    } finally { fSaving = false; fSaveEnabled(); }
+    if (draft == null || draft.id !== f.id || page.query.v !== "funnels") { for (const k of cache.keys()) if (/[?&]v=funnels(?:&|$)/.test(k)) cache.delete(k); return; }
+    const unseen = fData(page.last, f) ? f.steps.filter((s) => !FUNNEL.funnelCatalog(page.last.funnel, s)).length : 0;
+    const href = fURL({ fid: f.id, site: f.site, newf: "" });
+    const same = page.last.chosen === f.site;
+    const payload = page.last;
+    draft = undoStep = fhover = fpinned = fleft = null;
+    for (const k of cache.keys()) if (/[?&]v=funnels(?:&|$)/.test(k) || !/[?&]v=/.test(k)) cache.delete(k);
+    if (same) {
+      const url = new URL(href, location.href);
+      const target = Object.fromEntries(url.searchParams);
+      cache.set(dk(target), { v: payload, at: Date.parse(payload.at) });
+    }
+    go(href);
+    if (made) showToast("ok", "Funnel made", `${f.name} on ${f.site} · ${f.steps.length} steps. Rename or change any step with Edit funnel.`);
+    else showToast("ok", "Funnel saved", `${f.name} · ${f.steps.length} steps on ${f.site}${unseen ? ` · ${unseen} not seen there yet` : ""}`);
+  }
+
+  function fUndoToast(removed, i) {
+    const token = undoStep = { removed, i };
+    const toast = showToast("x", `Removed “${removed.name}”`, "The funnel updates when you save.");
+    toast.classList.add("funnel-undo");
+    toast.style.removeProperty("top");
+    const undo = document.createElement("button");
+    undo.className = "btn und";
+    undo.type = "button";
+    undo.textContent = "Undo";
+    toast.querySelector(".tc").replaceWith(undo);
+    undo.onclick = () => {
+      if (undoStep !== token || !draft || draft.steps.length >= 10 || draft.steps.some((s) => fStep(s) === fStep(removed))) return;
+      draft.steps.splice(i, 0, removed); undoStep = null; fPaint();
+    };
+  }
+
+  function fMove(from, to) {
+    if (!draft || from === to || to < 0 || to >= draft.steps.length) return;
+    const tops = new Map([...document.querySelectorAll(".funnel-edit-step")].map((r, i) => [draft.steps[i], r.getBoundingClientRect().top]));
+    draft.steps.splice(to, 0, ...draft.steps.splice(from, 1));
+    fPaint();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      document.querySelectorAll(".funnel-edit-step").forEach((r, i) => {
+        const y = tops.get(draft.steps[i]) - r.getBoundingClientRect().top;
+        if (y) r.animate([{ transform: `translateY(${y}px)` }, { transform: "none" }], { duration: 160, easing: "cubic-bezier(.16,1,.3,1)" });
+      });
+    }
+    $(`[data-f-action="move"][data-i="${to}"]`)?.focus();
+  }
+
+  function fOpenVisits() {
+    const traces = fModel?.subset.left[fleft] || [];
+    const v = page.last, f = fModel.f;
+    const all = traces.flatMap((t) => t.unit).filter((r) => !r.event).sort((a, b) => b.time - a.time);
+    const feed = all.map((r) => [new Date(r.time).toISOString(), f.site, r.path, r.utm ? "utm:" + r.utm : r.ref, r.country || "XX", r.device, r.browser, r.visit ? 1 : 0]);
+    const range = { r: v.range.kind, to: v.range.to };
+    const target = { ...page.query, ...NOF, ...range, v: "visits", site: "", fid: "", fdrop: crypto.randomUUID() };
+    fVisit = { key: qs(target), feed, v, back: fURL({ ...range, site: f.site, fid: f.id }) };
+    go(link({ ...target, fs: f.site }));
+  }
+
+  function fVisitRows(skip) {
+    return fVisit.feed.filter((row) => LFK.every(([key, , get]) => key === skip || !page.query[key] || get(row) === page.query[key]));
+  }
+
+  function fVisitView() {
+    const feed = fVisitRows(), by = new Map(), v = fVisit.v;
+    for (const row of feed) {
+      const n = by.get(row[4]) || [0, 0];
+      n[0] += row[7]; n[1]++;
+      by.set(row[4], n);
+    }
+    return { ...v, funnel: undefined, site: "", visits: { rows: feed.slice(0, 250),
+      by: [...by].map(([country, n]) => [v.chosen, country, ...n]), sampled: v.funnel?.sampled || v.funnel?.cut } };
+  }
+
+  document.addEventListener("click", (e) => {
+    const action = e.target.closest("[data-f-action]"), option = e.target.closest("[data-f-option]"), group = e.target.closest("[data-f-group]"), pickSite = e.target.closest("[data-f-site]");
+    if (pickSite && !draft && page.query.v === "funnels" && page.last) { fCloseMenu(); go(fURL({ site: pickSite.dataset.fSite })); return; }
+    if (pickSite && draft && page.query.v === "funnels" && page.last) {
+      fCloseMenu();
+      const val = pickSite.dataset.fSite;
+      if (val !== draft.site) { draft.site = val; fhover = fpinned = fleft = null; go(fURL({ site: val, fid: draft.id }), true, true); }
+      return;
+    }
+    if (!action && !option && !group) { if (!e.target.closest("#funnel-menu")) fCloseMenu(); return; }
+    if (page.query.v !== "funnels" || fSaving) return;
+    if (action?.dataset.fAction === "cancel") return fCancel();
+    if (!page.last) return;
+    if (option && draft && draft.steps.length < 10) {
+      const { fOption: kind, key } = option.dataset;
+      draft.steps.push({ kind, key, name: key });
+      fPaint();
+      $(`[data-f-step-name="${draft.steps.length - 1}"]`)?.select();
+      return;
+    }
+    if (group) {
+      fpinned = fpinned === group.dataset.fGroup ? null : group.dataset.fGroup;
+      fhover = fleft = null;
+      group.closest("tbody").querySelectorAll("[data-f-group]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.fGroup === fpinned));
+      fResults(page.last, "hover");
+      return;
+    }
+    if (!action) return;
+    const i = +action.dataset.i;
+    switch (action.dataset.fAction) {
+      case "new": fEdit(fNew(page.last), true); break;
+      case "use": fEdit(fNew(page.last, fSuggestions[i]), true); fSave(true); break;
+      case "usepath": if (fStart) { const { kind, counts, ...path } = fStart; fEdit(fNew(page.last, path), true); fSave(true); } break;
+      case "esite": fMenu(action, "esite"); break;
+      case "hint": fHintOpen = !fHintOpen; action.closest(".fhint")?.classList.toggle("open", fHintOpen); action.setAttribute("aria-expanded", fHintOpen); break;
+      case "hidehint": { const f = fPick(page.last); if (f) { try { localStorage.setItem(fHintKey(f.site), "1"); } catch {} } action.closest(".fhint")?.remove(); break; }
+      case "copy": navigator.clipboard?.writeText(action.dataset.text).then(() => {
+        const l = action.querySelector("span"); l.textContent = "Copied"; setTimeout(() => (l.textContent = "Copy"), 1600);
+      }, () => {}); break;
+      case "edit": fEdit(fPick(page.last), false); break;
+      case "picker": case "add": case "site": fMenu(action, action.dataset.fAction); break;
+      case "suggestsite": go(fURL({ site: action.dataset.site })); break;
+      case "within": if (draft && !action.disabled) { draft.within = +action.dataset.val; fPaint(); } break;
+      case "count": if (draft) { draft.count = action.dataset.val; fPaint(); } break;
+      case "howdate": e.preventDefault(); showToast("clock", "Send a start date", "Add since: the customer’s signup time to later events, e.g. paid from your server."); break;
+      case "save": $(".funnel-undo")?.remove(); fSave(); break;
+      case "remove": { const [removed] = draft.steps.splice(i, 1); fPaint(); fUndoToast(removed, i); break; }
+      case "left": fleft = fleft === i ? null : i; fResults(page.last, "hover"); break;
+      case "closeleft": fleft = null; fResults(page.last, "hover"); break;
+      case "dim": fdim = action.dataset.dim; fpinned = fhover = fleft = null; fResults(page.last); break;
+      case "visits": fOpenVisits(); break;
+    }
+  });
+  document.addEventListener("input", (e) => {
+    if (!draft || page.query.v !== "funnels") return;
+    if (e.target.matches("[data-f-name]")) {
+      const wasDirty = JSON.stringify(draft) !== cleanDraft;
+      draft.name = e.target.value;
+      fSaveEnabled();
+      // The input already shows the name. Update the comparison labels, which depend on draft dirtiness.
+      if (wasDirty !== (JSON.stringify(draft) !== cleanDraft)) fSummaryFromModel(page.last);
+      return;
+    }
+    else if (e.target.matches("[data-f-step-name]")) draft.steps[+e.target.dataset.fStepName].name = e.target.value;
+    else return;
+    fSaveEnabled();
+    fResults(page.last);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (page.query.v !== "funnels" || e.defaultPrevented || !page.last || fSaving) return;
+    if (e.key === "Escape") {
+      const trigger = $("[data-f-action][aria-expanded=true]:is([data-f-action=picker],[data-f-action=add],[data-f-action=site],[data-f-action=esite])");
+      if (fCloseMenu()) { trigger?.focus(); return e.preventDefault(); }
+      if (draft) { e.preventDefault(); fCancel(); }
+      else if (fleft != null) { e.preventDefault(); fleft = null; fResults(page.last, "hover"); }
+    } else if (draft && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault(); $(".funnel-undo")?.remove(); fSave();
+    } else if (draft && e.target.matches('[data-f-action="move"]') && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+      e.preventDefault(); const from = +e.target.dataset.i; fMove(from, from + (e.key === "ArrowUp" ? -1 : 1));
+    } else if (!draft && !e.target.matches("input, select, textarea") && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "e" && fPick(page.last)) {
+      e.preventDefault(); fEdit(fPick(page.last), false);
+    }
+  });
+  let fDragging = null;
+  document.addEventListener("dragstart", (e) => {
+    if (!draft || !e.target.matches('[data-f-action="move"]')) return;
+    fDragging = +e.target.dataset.i; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(fDragging));
+  });
+  document.addEventListener("dragover", (e) => { if (fDragging != null && e.target.closest("[data-f-index]")) e.preventDefault(); });
+  document.addEventListener("drop", (e) => {
+    const row = e.target.closest("[data-f-index]");
+    if (fDragging == null || !row) return;
+    e.preventDefault();
+    const from = fDragging; fDragging = null; fMove(from, +row.dataset.fIndex);
+  });
+  document.addEventListener("dragend", () => { fDragging = null; });
+
+  function render(v) {
+    backHeader(null, v);
+    rangeBar(v);
+    setDock("funnels");
+    const status = page.failed ? `<p class="banner">Showing numbers from ${esc(at(v.at))}. ${retryBtn}</p>` : "";
+    app.innerHTML = status + funnelView(v);
+    if (page.query.newf && !draft && v.chosen) {
+      delete page.query.newf;
+      history.replaceState(null, "", link(page.query));
+      fEdit(fNew(v), true);
+    } else { fResults(v); fRail(v); }
+    if (!draft && !fPick(v)) sizes(app, false);
+  }
+
+  function navigate(dest, keepDraft) {
+    fCloseMenu();
+    if (!keepDraft && !draft) fleft = fpinned = fhover = null;
+    if (!keepDraft && (dest.searchParams.get("v") !== "funnels" || dest.searchParams.get("fid") !== (page.query.fid || null))) {
+      draft = undoStep = null;
+      $(".funnel-undo")?.remove();
+    }
+    if (!draft) document.body.classList.remove("funnel-editing");
+    if (dest.searchParams.get("v") !== "visits" || !dest.searchParams.get("fdrop")) fVisit = null;
+  }
+
+  function plot(v) {
+    if (page.query.v !== "funnels" || !fModel || !$("#funnel-chart")) return false;
+    fPlot(v, fModel.f, fModel.raw, fModel.stats);
+    return true;
+  }
+
+  return {
+    render, navigate, plot, list: fList, button: fButton, visitRows: fVisitRows, visitView: fVisitView,
+    get draft() { return draft; },
+    get visit() { return fVisit; },
+    get demoFunnels() { return demoFunnels; },
+    async loadMath() { FUNNEL ||= await import("/funnel-math.js"); },
+  };
+}

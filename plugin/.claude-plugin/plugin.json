@@ -1,0 +1,8 @@
+{
+  "name": "waggle",
+  "version": "0.3.0",
+  "description": "Install and update Waggle, cookieless stats for your sites in your own Cloudflare account.",
+  "author": { "name": "Max Marele", "url": "https://maxmarele.com" },
+  "homepage": "https://github.com/marele/waggle",
+  "license": "MIT"
+}

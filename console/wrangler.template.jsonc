@@ -1,0 +1,29 @@
+// Generated into wrangler.jsonc by `npm run setup`. Edit this template, not the output.
+{
+  "name": "waggle",
+  "account_id": "__ACCOUNT_ID__",
+  "main": "src/.waggle-console.js",
+  "compatibility_date": "2026-11-20",
+  "workers_dev": true,
+  "preview_urls": false,
+  "analytics": { "binding": "SQL" },
+  "analytics_engine_datasets": [
+    { "binding": "HITS", "dataset": "waggle" },
+    { "binding": "READS", "dataset": "waggle_reads" }
+  ],
+  "vars": { "COLLECTOR": "__COLLECTOR_URL__", "ACCOUNT_ID": "__ACCOUNT_ID__", "SETTINGS_KV_ID": "__SETTINGS_KV_ID__", "SALT_KV_ID": "__SALT_KV_ID__" },
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "MCP_READ_BUDGET", "class_name": "McpReadBudget" }
+    ]
+  },
+  "migrations": [
+    { "tag": "mcp-read-budget-v1", "new_sqlite_classes": ["McpReadBudget"] }
+  ],
+  "kv_namespaces": [{ "binding": "SETTINGS", "id": "__SETTINGS_KV_ID__" }],
+  "rules": [
+    { "type": "Text", "globs": ["client/*.html"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/*.woff2"], "fallthrough": false }
+  ]
+}

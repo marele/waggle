@@ -1,0 +1,12 @@
+{
+  "name": "waggle",
+  "description": "Waggle: cookieless stats for all your sites, inside your own Cloudflare account.",
+  "owner": { "name": "Max Marele", "url": "https://maxmarele.com" },
+  "plugins": [
+    {
+      "name": "waggle",
+      "description": "/waggle:setup installs Waggle on your Cloudflare account and adds its line to your sites, after a yes.",
+      "source": "./plugin"
+    }
+  ]
+}

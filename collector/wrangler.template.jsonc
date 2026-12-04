@@ -1,0 +1,17 @@
+// Generated into wrangler.jsonc by `npm run setup`. Edit this template, not the output.
+// workers_dev and the routes are read back from Cloudflare before every deploy (a Custom Domain you
+// added, workers.dev switched off) and written in, so a redeploy keeps them.
+{
+  "name": "waggle-collector",
+  "account_id": "__ACCOUNT_ID__",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-20",
+  "workers_dev": __WORKERS_DEV__,
+  /*__ROUTES__*/
+  "preview_urls": false,
+  "assets": { "directory": "./public" },
+  "analytics_engine_datasets": [{ "binding": "HITS", "dataset": "waggle" }],
+  "kv_namespaces": [{ "binding": "SALT", "id": "__SALT_KV_ID__" }, { "binding": "SETTINGS", "id": "__SETTINGS_KV_ID__" }],
+  "ratelimits": [{ "name": "FLOOD", "namespace_id": "4011", "simple": { "limit": 300, "period": 60 } }],
+  "triggers": { "crons": ["7 * * * *"] }
+}
