@@ -15,6 +15,7 @@ What Waggle does today, and what’s coming. No dates; things ship when they’r
 - Usage shows Waggle’s share of Cloudflare’s free daily allowances
 - Named events from sites and servers, including payments that can be used as funnel steps, and funnels for each site
 - Google Search Console queries on each site page. Off by default.
+- Chart notes, custom date ranges and filters with several values
 
 ## Maybe later
 
