@@ -1,6 +1,6 @@
 # Roadmap
 
-What Waggle does today, and what’s coming. No dates; things ship when they’re right. Ideas and votes are welcome in [Issues](https://github.com/marele/waggle/issues). Release notes live on [waggle.maxmarele.com/updates](https://waggle.maxmarele.com/updates/).
+What Waggle does today, and what’s coming. No dates; things ship when they’re right. Ideas and votes are welcome in [Issues](https://github.com/marele/waggle/issues). Release notes live on [projectwaggle.com/updates](https://projectwaggle.com/updates/).
 
 ## Already in
 
