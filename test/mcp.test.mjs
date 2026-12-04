@@ -282,7 +282,7 @@ test("MCP top and Live reuse site scope, the boards and the Live filters", async
   assert.equal(calls[0][0], "visits");
   assert.deepEqual(usedParams(sqlFor.visits(1, CFG.timezone, calls[0][1]).query, calls[0][1]), {
     start: "2026-11-25T05:00:00.000Z", end: NOW.toISOString(), until: NOW.toISOString(),
-    s0: CFG.sites[0], fp: "/posts", fc: "US", fd: "mobile", fru: "news",
+    s0: CFG.sites[0], fp0: "/posts", fc0: "US", fd0: "mobile", fu0: "news",
   });
   assert.deepEqual(data.rows, [{
     time: "2026-12-02T02:50:00.000Z", site: CFG.sites[0], path: "/posts",

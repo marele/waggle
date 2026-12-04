@@ -1,3 +1,4 @@
+import { paramLists } from "./filters.js";
 // Demo data: generated rows in the exact shape each query returns, so demo mode runs through the
 // same shaping code as real data. Deterministic (seeded by site and time), never real traffic.
 // Used by ?demo=N in the console, the local preview server and the screenshot fixtures.
@@ -106,9 +107,11 @@ export function demoReader({ sites, tz, now = new Date(), waiting = [], quiet = 
   }
   // The newest `n` matching rows: walk back slot by slot, stop one slot after there are enough.
   const newestN = (p, only, keep, n) => { const out = []; let lastB = null; for (const e of events(p, only, true)) { if (lastB !== null && e.b !== lastB && out.length >= n) break; lastB = e.b; if (keep(e)) out.push(e); } return out; };
-  const matches = (p) => (e) => (!p.fp || e.path === p.fp) && (!p.fc || (p.fc === "XX" ? !e.country : e.country === p.fc))
-    && (!p.fr || (p.fr === "(direct)" ? !e.ref && !e.utm : p.fr.startsWith("utm:") ? e.utm === p.fru : !e.utm && e.ref === p.fr))
-    && (!p.fd || e.device === p.fd) && (!p.fk || (p.fk === "visit") === (e.visit === "1"));
+  // The same rules as the SQL (shared/filters.js): OR inside a key, AND across keys.
+  const matches = (p) => { const L = paramLists(p); return (e) => (!L.fp.length || L.fp.includes(e.path))
+    && (!L.fc.length || L.fc.some((c) => (c === "XX" ? !e.country : e.country === c)))
+    && (!L.fr.length || L.fr.some((r) => (r === "(direct)" ? !e.ref && !e.utm : r.startsWith("utm:") ? e.utm === r.slice(4) : !e.utm && e.ref === r)))
+    && (!L.fd.length || L.fd.some((d) => (d === "unknown" ? !e.device : e.device === d))) && (!L.fk || (L.fk === "visit") === (e.visit === "1")); };
   const ord = (e) => [e.site, e.path, e.country, e.ref, e.utm, e.device, e.browser, e.visit].join("\u0001"); // the SQL's order
   const newest = (a, b) => b.at - a.at || (ord(a) < ord(b) ? -1 : ord(a) > ord(b) ? 1 : 0);
   const group = (list, key, init, add, keep = () => true) => { const m = new Map(); for (const e of list) { if (!keep(e)) continue; const k = key(e); const x = m.get(k) || init(e); add(x, e); m.set(k, x); } return [...m.values()]; };

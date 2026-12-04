@@ -145,7 +145,7 @@ test("visits: keyset pages follow on with no repeats; bad filters and site links
   assert.equal(key(p1.visits.rows[0]), key(all.visits.rows[0]));
   assert.equal((await view(new URL("http://x/api/view?demo=7&v=visits&fc=zz"), {}, cfg, "t", now))[0], 400);
   const s = await get("site=blog.example.com");
-  assert.equal(s.site, ""); assert.deepEqual(s.filters, { fs: "blog.example.com" });
+  assert.equal(s.site, ""); assert.deepEqual(s.filters, { fs: ["blog.example.com"] });
   assert.ok(s.visits.rows.every((x) => x[1] === "blog.example.com"));
 });
 

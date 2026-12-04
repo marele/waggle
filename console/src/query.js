@@ -1,4 +1,5 @@
 import { sqlTimestamp as ts } from "./time.js";
+import { FILTERS, FMAX, splitF } from "../../shared/filters.js";
 // Every read goes through here. Values travel only as bound parameters, never inside the SQL text,
 // and identifiers come from the fixed schema, so nothing a visitor sent can change a query.
 import { DATASET, blob } from "../../shared/schema.js";
@@ -29,34 +30,44 @@ export const dayWindow = (first, last, start, end) => ({
 });
 const SITES = (n) => `${blob("site")} IN (${Array.from({ length: Math.max(1, n | 0) }, (_, i) => "$s" + i).join(", ")})`;
 
-// Visits filters (Live): keys and sentinels. Values are only ever bound parameters ($fc, $fr, …);
-// these checks refuse anything odd before a query is built, so a bad link is an error, not a scan.
-export const FILTERS = ["fs", "fp", "fr", "fc", "fd", "fk"];
+// Visits filters (Live): keys, lists and sentinels (shared/filters.js). Values are only ever bound
+// parameters ($fc0, $fr1, …); these checks refuse anything odd before a query is built, so a bad link
+// is an error, not a scan. Each key but kind takes up to 20 values: OR inside a key, AND across keys.
+export { FILTERS };
 const FVAL = /^[^\u0000-\u001f]{1,300}$/;
+const FCHECK = {
+  fp: (v) => v.startsWith("/"),
+  fc: (v) => /^[A-Z]{2}$/.test(v), // XX = unknown
+  fd: (v) => /^(desktop|mobile|tablet|unknown)$/.test(v),
+  fr: (v) => v === "(direct)" || /^(utm:)?[^\s'"<>]{1,253}$/.test(v),
+};
 export function parseFilters(q, sites) {
   const f = {};
   for (const k of FILTERS) {
-    const v = q[k];
-    if (v == null || v === "") continue;
-    if (typeof v !== "string" || !FVAL.test(v)) return null;
-    f[k] = v;
+    const raw = q[k];
+    if (raw == null || raw === "") continue;
+    if (typeof raw !== "string" || raw.length > 8000) return null;
+    if (k === "fk") { if (!/^(visit|view)$/.test(raw)) return null; f.fk = raw; continue; }
+    const list = [...new Set(splitF(raw))];
+    if (list.length > FMAX || list.some((v) => !FVAL.test(v) || (k === "fs" ? !sites.includes(v) : !FCHECK[k](v)))) return null;
+    f[k] = list;
   }
-  if (f.fs && !sites.includes(f.fs)) return null;
-  if (f.fp && !f.fp.startsWith("/")) return null;
-  if (f.fc && !/^([A-Z]{2})$/.test(f.fc)) return null; // XX = unknown
-  if (f.fd && !/^(desktop|mobile|tablet|unknown)$/.test(f.fd)) return null;
-  if (f.fk && !/^(visit|view)$/.test(f.fk)) return null;
-  if (f.fr && f.fr !== "(direct)" && !/^(utm:)?[^\s'"<>]{1,253}$/.test(f.fr)) return null;
   return f;
 }
 // The same source and country rules the boards use, so a board row and its filter count the same rows.
+const nth = (p, k) => Object.keys(p).filter((x) => new RegExp("^" + k + "\\d+$").test(x)).sort((a, b) => a.slice(k.length) - b.slice(k.length)).map((x) => "$" + x);
+const anyOf = (parts) => (parts.length > 1 ? "(" + parts.join(" OR ") + ")" : parts[0]);
 function filterSql(p) {
-  const w = [];
-  if (p.fp) w.push(`${blob("path")} = $fp`);
-  if (p.fc) w.push(p.fc === "XX" ? `${blob("country")} IN ('XX', 'T1', '')` : `${blob("country")} = $fc`);
+  const w = [], fp = nth(p, "fp"), fc = nth(p, "fc"), fr = nth(p, "fr"), fu = nth(p, "fu"), fd = nth(p, "fd");
+  if (fp.length) w.push(`${blob("path")} IN (${fp.join(", ")})`);
+  const c = [...(fc.length ? [`${blob("country")} IN (${fc.join(", ")})`] : []), ...(p.fcx ? [`${blob("country")} IN ('XX', 'T1', '')`] : [])];
+  if (c.length) w.push(anyOf(c));
   // utm_source wins when present (a tagged link names the campaign, whatever site carried it).
-  if (p.fr) w.push(p.fr === "(direct)" ? `${blob("ref")} = '' AND ${blob("utm")} = ''` : p.fr.startsWith("utm:") ? `${blob("utm")} = $fru` : `${blob("ref")} = $fr AND ${blob("utm")} = ''`);
-  if (p.fd) w.push(p.fd === "unknown" ? `${blob("device")} = ''` : `${blob("device")} = $fd`);
+  const r = [...(fr.length ? [`(${blob("ref")} IN (${fr.join(", ")}) AND ${blob("utm")} = '')`] : []), ...(fu.length ? [`${blob("utm")} IN (${fu.join(", ")})`] : []),
+    ...(p.frd ? [`(${blob("ref")} = '' AND ${blob("utm")} = '')`] : [])];
+  if (r.length) w.push(anyOf(r));
+  const d = [...(fd.length ? [`${blob("device")} IN (${fd.join(", ")})`] : []), ...(p.fdu ? [`${blob("device")} = ''`] : [])];
+  if (d.length) w.push(anyOf(d));
   if (p.fk) w.push(p.fk === "visit" ? `${blob("visit")} = '1'` : `${blob("visit")} != '1'`);
   return w.length ? " AND " + w.join(" AND ") : "";
 }

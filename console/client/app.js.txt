@@ -623,22 +623,32 @@
   // ── Visits (Live): every page view over the range, filtered on the server ─────────────────────
   // Chips live in the address (fs site, fp page, fr source, fc country, fd device, fk kind), so a
   // filtered screen is a link. A board row opens this screen with its own filter.
+  // Every key but Kind takes a list (OR inside a key, AND across keys): values joined with “,”, a comma
+  // inside a value as %2C (and % as %25), at most 20, like the Worker (shared/filters.js).
   const LFK = [
-    ["fs", "Site", (x) => x[1], (v) => `${mark(v, "sm")}${esc(v)}`],
-    ["fp", "Page", (x) => x[2], (v) => esc(v)],
-    ["fr", "Source", (x) => x[3] || "(direct)", (v) => esc(v === "(direct)" ? "Direct" : source(v))],
-    ["fc", "Country", (x) => x[4] || "XX", (v) => flag(v) + esc(ctry(v))],
-    ["fd", "Device", (x) => x[5] || "unknown", (v) => esc(cap(v))],
+    ["fs", "Site", (x) => x[1], (v) => `${mark(v, "sm")}<span class="vt">${esc(v)}</span>`, "sites", (v) => mark(v, "sm")],
+    ["fp", "Page", (x) => x[2], (v) => `<span class="vt">${esc(v)}</span>`, "pages"],
+    ["fr", "Source", (x) => x[3] || "(direct)", (v) => `<span class="vt">${esc(v === "(direct)" ? "Direct" : source(v))}</span>`, "sources"],
+    ["fc", "Country", (x) => x[4] || "XX", (v) => flag(v) + `<span class="vt">${esc(ctry(v))}</span>`, "countries", (v) => flag(v)],
+    ["fd", "Device", (x) => x[5] || "unknown", (v) => `<span class="vt">${esc(cap(v))}</span>`, "devices"],
     ["fk", "Kind", (x) => (x[7] ? "visit" : "view"), (v) => (v === "visit" ? "First page of a visit" : "Later page view")],
   ];
+  const MULTI = ["fs", "fp", "fr", "fc", "fd"], FMAX = 20;
+  const splitF = (s) => String(s).split(",").map((v) => v.replace(/%2C|%25/gi, (m) => (m.toUpperCase() === "%2C" ? "," : "%")));
+  const joinF = (l) => l.map((v) => String(v).replace(/%/g, "%25").replace(/,/g, "%2C")).join(",");
+  const fSel = (k, o = q) => (o[k] ? (MULTI.includes(k) ? splitF(o[k]) : [o[k]]) : []);
   const vlink = (f) => link({ ...q, v: "visits", site: "", ...Object.fromEntries(LFK.map(([k]) => [k, ""])), ...f });
   const activeF = () => LFK.filter(([k]) => q[k]);
+  const curF = () => Object.fromEntries(activeF().map(([k]) => [k, q[k]]));
+  // A chip's value: one name, “A + B”, then the first three marks or flags + “N countries”.
+  const multiLab = ([, , , lab, many, icon], l) => (l.length === 1 ? lab(l[0]) : l.length === 2 ? `${lab(l[0])}<span class="o">+</span>${lab(l[1])}` : `${icon ? `<span class="ics">${l.slice(0, 3).map(icon).join("")}</span>` : ""}${l.length} ${many}`);
+  const plainLab = (f, v) => f[3](v).replace(/<[^>]+>/g, "");
   const visitCountries = (v) => { const m = {}; for (const [, c, n] of (v.visits && v.visits.by) || []) if (n) m[c === "XX" ? "" : c] = (m[c === "XX" ? "" : c] || 0) + n; return Object.entries(m).sort((a, b) => b[1] - a[1]); };
   const XSVG = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5m0-5-5 5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
   function fbar() {
     const ks = activeF();
-    return `<div class="fbar" id="fbar">${ks.map(([k, n, , lab]) => `<span class="fchip" data-k="${k}"><button class="b" type="button" title="Change"><span class="k">${n}</span><span class="o">is</span><span class="v">${lab(q[k])}</span></button><button class="xx" type="button" aria-label="Remove ${n} filter">${XSVG}</button></span>`).join("")}
-      <button class="addf" id="addf" type="button" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>Filter</button>${ks.length > 1 ? `<a class="addf" id="fclear" href="${esc(vlink({}))}" data-nav>Clear all</a>` : ""}</div>`;
+    return `<div class="fbar" id="fbar">${ks.map((f) => { const [k, n] = f, l = fSel(k); return `<span class="fchip" data-k="${k}"><button class="b" type="button" title="Change" aria-haspopup="menu" aria-expanded="false"><span class="k">${n}</span><span class="o">${l.length > 1 ? "is any of" : "is"}</span><span class="v">${multiLab(f, l)}</span></button><button class="xx" type="button" aria-label="Remove ${n} filter">${XSVG}</button></span>`; }).join("")}
+      <button class="addf" id="addf" type="button" aria-haspopup="menu" aria-expanded="false" title="Filter (F)"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>Filter</button>${ks.length > 1 ? `<a class="addf" id="fclear" href="${esc(vlink({}))}" data-nav>Clear all</a>` : ""}</div>`;
   }
   function visitsView(v) {
     const r = v.range, tz = v.timezone, V = v.visits, hasF = activeF().length > 0, rl = r.label.toLowerCase();
@@ -652,7 +662,7 @@
     const T = todayOf(v), Y = dayAdd(T, -1), dayOfT = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: tz });
     const groups = []; for (const x of rs) { const d = dayOfT(x[0]), g = groups[groups.length - 1]; if (!g || g.d !== d) groups.push({ d, xs: [x] }); else g.xs.push(x); }
     const dn = (d) => (d === T ? "Today" : d === Y ? "Yesterday" : nice(d));
-    const fa = (k, x, inner) => { const f = LFK.find((y) => y[0] === k), val = f[2](x); return q[k] === val ? inner : `<span data-f="${k}" data-fv="${esc(val)}">${inner}</span>`; };
+    const fa = (k, x, inner) => { const f = LFK.find((y) => y[0] === k), val = f[2](x); return fSel(k).includes(val) ? inner : `<span data-f="${k}" data-fv="${esc(MULTI.includes(k) ? joinF([val]) : val)}">${inner}</span>`; };
     const gap = `<div class="vgap">More visits landed here than one check reads. <button class="addf" type="button" data-retry>Refresh</button></div>`;
     const row = (x) => `<div class="vrow${NEWROWS.has(rowKey(x)) ? " new" : ""}" data-go="${esc(siteLink(x[1]))}"><span class="t" title="${esc(clock(x[0], tz))}">${ago(x[0])}</span>${mark(x[1])}<span class="pg">${fa("fs", x, esc(x[1]))} <span class="pp">${fa("fp", x, esc(x[2]))}</span></span><span class="c"><span>${fa("fc", x, flag(x[4]) + esc(ctry(x[4])))}</span></span><span class="r">${fa("fr", x, esc(x[3] ? source(x[3]) : "Direct"))}</span><span class="d">${fa("fd", x, esc(cap(x[5] || "unknown")))}${x[6] ? " · " + esc(x[6]) : ""}</span></div>`;
     const fail = `<p class="empty">Couldn’t load this just now.</p>`;
@@ -661,16 +671,32 @@
     ${fbar()}
     <section class="card livetop rv"><div class="m"><div class="hd2">${esc(r.label)}${hasF ? ", filtered" : ""}<span class="dim">${by ? `${cl.length} ${cl.length === 1 ? "country" : "countries"}` : "Couldn’t load this just now"}</span></div>${by ? `<svg id="worldmap-slot"></svg>` : ""}</div>
       <div class="st"><div class="nums n0"><div><b>${fmt(tot)}</b><span>visits, ${esc(rl)}</span></div><div><b>${fmt(views)}</b><span>page views</span></div></div>
-      <div class="board bare"><div class="hd">Sites<span>visits${hasF ? ", filtered" : ""}</span></div>${by ? rows(sl, { click: (x) => vlink({ ...Object.fromEntries(activeF().map(([k]) => [k, q[k]])), fs: x[2] }), max: 6, site: true }, "No visits") : fail}</div></div></section>
+      <div class="board bare"><div class="hd">Sites<span>visits${hasF ? ", filtered" : ""}</span></div>${by ? rows(sl, { click: (x) => vlink({ ...curF(), fs: joinF([x[2]]) }), max: 6, site: true }, "No visits") : fail}</div></div></section>
     <section class="card feed rv mt"><div class="hd">Visits<span class="fcount">${views != null ? `${fmt(rs.length)} of ${fmt(views)} page views shown` : `${fmt(rs.length)} shown`}</span></div>
       ${groups.length ? groups.map((g) => `<h4>${esc(dn(g.d))}</h4>${g.xs.map((x) => row(x) + (V.gapAfter === rowKey(x) ? gap : "")).join("")}`).join("") : `<p class="empty fe">${empty}</p>`}
       ${V.more || V.err ? `<div class="lmore">${V.err ? `<span class="merr">${esc(V.err)}</span>` : ""}${V.more ? `<button class="addf" id="lmore" type="button">${V.busy ? "Loading…" : V.err ? "Try again" : "Show 50 more"}</button>` : ""}</div>` : ""}</section>`;
   }
   // The filter menu: pick a kind, then a value (values from what's loaded; sites and countries from the totals).
-  let FM = null;
+  // Multi keys: the box toggles a value and keeps the menu open (it reopens on the chip after the screen
+  // reloads, search kept); the name picks only that value and closes. Space toggles, Enter picks.
+  let FM = null, FMK = "", FREOPEN = null;
   const at_ = (t) => clock(new Date(t).toISOString(), last ? last.timezone : undefined);
-  function closeFM() { if (FM) { FM.remove(); FM = null; } const a = $("#addf"); if (a) a.setAttribute("aria-expanded", "false"); }
-  function openFM(anchor, key) {
+  const CHECK = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6.2 5 8.2 9 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const vkey = (k) => dk({ ...q, [k]: "" }) + "|" + k; // a key's values leave that key out, so toggling keeps them
+  function fmTrigger(k) { const c = k && document.querySelector(`.fchip[data-k="${k}"] .b`); return c || $("#addf"); }
+  function closeFM(refocus) {
+    if (!FM) return;
+    const k = FMK; FM.remove(); FM = null; FMK = "";
+    for (const b of document.querySelectorAll("#addf, .fchip .b")) b.setAttribute("aria-expanded", "false");
+    if (refocus) fmTrigger(k)?.focus({ preventScroll: true }); // focus goes back to the menu's own trigger
+  }
+  function reopenFM() {
+    const r = FREOPEN; if (!r || q.v !== "visits" || !last || !last.visits) return;
+    if (!q.fdrop && [...(last.filters?.[r.k] || [])].sort().join(",") !== [...fSel(r.k)].sort().join(",")) return; // an older screen painted first: wait for this one
+    FREOPEN = null;
+    openFM(fmTrigger(r.k).closest(".fchip") || $("#addf"), r.k, r);
+  }
+  function openFM(anchor, key, keep) {
     closeFM();
     const V = last && last.visits; if (!V) return;
     const m = document.createElement("div"); m.className = "fmenu"; m.setAttribute("role", "menu"); FM = m; document.body.append(m);
@@ -679,52 +705,84 @@
     const below = innerHeight - rc.bottom - 112, above = rc.top - 80; // leave the dock clear
     if (below >= 240 || below >= above) { m.style.setProperty("--mo", "top " + mx); m.style.top = rc.bottom + 6 + "px"; m.style.maxHeight = Math.min(420, below) + "px"; }
     else { m.style.setProperty("--mo", "bottom " + mx); m.style.top = "auto"; m.style.bottom = innerHeight - rc.top + 6 + "px"; m.style.maxHeight = Math.min(420, above) + "px"; }
-    $("#addf") && $("#addf").setAttribute("aria-expanded", "true");
+    FMK = key || ""; (anchor.matches(".fchip") ? anchor.querySelector(".b") : anchor)?.setAttribute("aria-expanded", "true");
     const values = (k) => {
       if (q.fdrop) {
         const get = LFK.find(([key]) => key === k)[2], counts = new Map();
         for (const x of funnel.visitRows(k)) counts.set(get(x), (counts.get(get(x)) || 0) + 1);
-        if (q[k] && !counts.has(q[k])) counts.set(q[k], 0);
-        return [...counts].sort((a, b) => (b[0] === q[k]) - (a[0] === q[k]) || b[1] - a[1]);
+        for (const v of fSel(k)) if (!counts.has(v)) counts.set(v, 0);
+        return [...counts].sort((a, b) => fSel(k).includes(b[0]) - fSel(k).includes(a[0]) || b[1] - a[1]);
       }
-      const sv = VALS.get(dk(q) + "|" + k);
-      if (sv) { const l = sv.map(([val, , n]) => [val, n]); if (q[k] && !l.some(([v]) => v === q[k])) l.unshift([q[k], 0]); return l.sort((a, b) => (b[0] === q[k]) - (a[0] === q[k])); }
+      const sel = fSel(k), sv = VALS.get(vkey(k));
+      if (sv) { const l = sv.map(([val, , n]) => [val, n]); for (const v of sel) if (!l.some(([x]) => x === v)) l.unshift([v, 0]); return l.sort((a, b) => sel.includes(b[0]) - sel.includes(a[0])); }
       const cnt = new Map();
       if (k === "fs" || k === "fc") for (const [site, c, n] of V.by || []) { const val = k === "fs" ? site : c || "XX"; if (n) cnt.set(val, (cnt.get(val) || 0) + n); }
       else { const f = LFK.find((x) => x[0] === k); for (const x of V.rows || []) { const val = f[2](x); cnt.set(val, (cnt.get(val) || 0) + 1); } }
-      if (q[k] && !cnt.has(q[k])) cnt.set(q[k], 0);
-      return [...cnt].sort((a, b) => (b[0] === q[k]) - (a[0] === q[k]) || b[1] - a[1]); // the current pick sits first
+      for (const v of sel) if (!cnt.has(v)) cnt.set(v, 0);
+      return [...cnt].sort((a, b) => sel.includes(b[0]) - sel.includes(a[0]) || b[1] - a[1]); // the current picks sit first
     };
+    // The first list: the kinds, and a search across every kind's values (“ger” → Country is Germany).
     const keys = () => {
-      m.innerHTML = `<div class="ml">${LFK.map(([k, n]) => `<button class="mi" type="button" data-key="${k}" role="menuitem"><span class="l">${n}</span><span class="n">${values(k).length}</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`).join("")}</div>`;
-      const b = m.querySelector(".mi"); if (b) b.focus();
-    };
-    const vals = (k) => {
-      if (!q.fdrop && !VALS.has(dk(q) + "|" + k) && !m.dataset["asked" + k]) { m.dataset["asked" + k] = "1"; m.innerHTML = `<p class="none">Loading…</p>`; loadVals(k).then(() => { if (FM === m) vals(k); }); return; }
-      const f = LFK.find((x) => x[0] === k), list = values(k);
-      m.innerHTML = `<div class="mh">${key ? esc(f[1]) : `<button type="button" data-back><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 3l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>${esc(f[1])}</button>`}<span class="cnt">${list.length}</span></div>${list.length > 8 ? `<input type="search" autocomplete="off" placeholder="Search ${esc(f[1].toLowerCase())}" aria-label="Search">` : ""}<div class="ml"></div>`;
-      const draw = (t) => {
-        const ql = (t || "").toLowerCase();
-        const ls = list.filter(([val]) => !ql || (val + " " + f[3](val).replace(/<[^>]+>/g, "")).toLowerCase().includes(ql));
-        m.querySelector(".ml").innerHTML = ls.length ? ls.map(([val, n]) => `<a class="mi${q[k] === val ? " on" : ""}" href="${esc(vlink({ ...Object.fromEntries(activeF().map(([x]) => [x, q[x]])), [k]: q[k] === val ? "" : val }))}" data-nav role="menuitemradio" aria-checked="${q[k] === val}"${q[k] === val ? ` aria-label="${esc(f[3](val).replace(/<[^>]+>/g, ""))}, selected. Clear filter"` : ""}><span class="l">${f[3](val)}</span><span class="n">${fmt(n)}</span></a>`).join("") : `<p class="none">Nothing matches</p>`;
+      const kinds = LFK.map(([k, n]) => `<button class="mi" type="button" data-key="${k}" role="menuitem"><span class="l">${n}</span><span class="n">${values(k).length}</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`).join("");
+      m.innerHTML = `<input type="search" autocomplete="off" placeholder="Filter by…" aria-label="Filter by"><div class="ml">${kinds}</div>`;
+      const inp = m.querySelector("input"), ml = m.querySelector(".ml");
+      inp.oninput = () => {
+        const t = inp.value.trim().toLowerCase();
+        if (!t) { ml.innerHTML = kinds; return; }
+        const hits = LFK.flatMap((f) => values(f[0]).filter(([val]) => (val + " " + plainLab(f, val)).toLowerCase().includes(t)).slice(0, 6).map(([val, n]) => [f, val, n]));
+        ml.innerHTML = hits.length ? hits.map(([f, val, n]) => { const [k, name] = f, sel = fSel(k), to = MULTI.includes(k) ? joinF(sel.includes(val) ? sel : [...sel, val].slice(-FMAX)) : val;
+          return `<a class="mi" href="${esc(vlink({ ...curF(), [k]: to }))}" data-nav role="menuitem"><span class="l"><span class="kk">${esc(name)} is</span>${f[3](val)}</span><span class="n">${fmt(n)}</span></a>`; }).join("") : `<p class="none">Nothing matches</p>`;
         sizes();
       };
-      draw();
-      const inp = m.querySelector("input"); if (inp) { inp.oninput = () => draw(inp.value); inp.focus(); } else { const b = m.querySelector(".mi"); if (b) b.focus(); }
+      inp.focus();
+    };
+    const vals = (k) => {
+      if (!q.fdrop && !VALS.has(vkey(k)) && !m.dataset["asked" + k]) { m.dataset["asked" + k] = "1"; m.innerHTML = `<p class="none">Loading…</p>`; loadVals(k).then(() => { if (FM === m) vals(k); }); return; }
+      const f = LFK.find((x) => x[0] === k), list = values(k);
+      m.innerHTML = `<div class="mh">${key ? esc(f[1]) : `<button type="button" data-back><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 3l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>${esc(f[1])}</button>`}<span class="cnt">${list.length}</span></div>${list.length > 8 ? `<input type="search" autocomplete="off" placeholder="Search ${esc(f[1].toLowerCase())}" aria-label="Search">` : ""}<div class="ml"></div>`;
+      const multi = MULTI.includes(k), sel = fSel(k), full = sel.length >= FMAX;
+      const radio = ([val, n]) => `<a class="mi${q[k] === val ? " on" : ""}" href="${esc(vlink({ ...curF(), [k]: q[k] === val ? "" : val }))}" data-nav role="menuitemradio" aria-checked="${q[k] === val}"${q[k] === val ? ` aria-label="${esc(plainLab(f, val))}, selected. Clear filter"` : ""}><span class="l">${f[3](val)}</span><span class="n">${fmt(n)}</span></a>`;
+      const box = ([val, n]) => {
+        const on = sel.includes(val), only = vlink({ ...curF(), [k]: on && sel.length === 1 ? "" : joinF([val]) });
+        const tog = vlink({ ...curF(), [k]: joinF(on ? sel.filter((x) => x !== val) : [...sel, val]) });
+        return `<a class="mi ck" href="${esc(only)}" data-nav data-v="${esc(val)}"${on || !full ? ` data-tog="${esc(tog)}"` : ""} role="menuitemcheckbox" aria-checked="${on}"><span class="cb${!on && full ? " off" : ""}" title="${on ? "Remove" : full ? "20 at most" : "Add"}">${CHECK}</span><span class="l">${f[3](val)}</span><span class="n">${fmt(n)}</span></a>`;
+      };
+      const draw = (t) => {
+        const ql = (t || "").toLowerCase();
+        const ls = list.filter(([val]) => !ql || (val + " " + plainLab(f, val)).toLowerCase().includes(ql));
+        // Site: “All my sites” first, the same as no site filter (Waggle has no wider scope than your sites).
+        const all = k === "fs" && !ql ? `<a class="mi ck all" href="${esc(vlink({ ...curF(), fs: "" }))}" data-nav role="menuitemradio" aria-checked="${!sel.length}"><span class="cb">${CHECK}</span><span class="l">All my sites</span><span class="n">${fmt(list.reduce((a, [, n]) => a + n, 0))}</span></a><div class="msep" role="separator"></div>` : "";
+        m.querySelector(".ml").innerHTML = ls.length ? all + ls.map(multi ? box : radio).join("") : `<p class="none">Nothing matches</p>`;
+        sizes();
+      };
+      draw(keep && keep.t);
+      const inp = m.querySelector("input");
+      if (inp) { inp.oninput = () => draw(inp.value); if (keep && keep.t) inp.value = keep.t; }
+      const back = keep && keep.v != null && [...m.querySelectorAll(".mi[data-v]")].find((x) => x.dataset.v === keep.v);
+      if (back) back.focus({ preventScroll: true }); else if (inp) inp.focus(); else { const b = m.querySelector(".mi"); if (b) b.focus(); }
       const bk = m.querySelector("[data-back]"); if (bk) bk.onclick = keys;
     };
     if (key) vals(key); else keys();
-    m.addEventListener("click", (e) => { const b = e.target.closest("[data-key]"); if (b) vals(b.dataset.key); });
+    const toggle = (row) => {
+      if (!row.dataset.tog) return;
+      const inp = m.querySelector("input"), k = FMK || (m.querySelector("[data-back]") && LFK.find((f) => f[1] === m.querySelector("[data-back]").textContent)?.[0]);
+      FREOPEN = { k: k || key, t: inp ? inp.value : "", v: row.dataset.v, href: row.dataset.tog }; HAP(); go(row.dataset.tog);
+    };
+    m.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-key]"); if (b) { FMK = b.dataset.key; vals(b.dataset.key); return; }
+      const cb = e.target.closest(".mi.ck[data-v] .cb"); if (cb) { e.preventDefault(); e.stopPropagation(); toggle(cb.closest(".mi")); }
+    });
+    m.addEventListener("keydown", (e) => { const row = e.target.closest && e.target.closest(".mi.ck[data-v]"); if (row && e.key === " ") { e.preventDefault(); toggle(row); } });
   }
   // A filter's values with that filter left out, so its chip can switch (US → Canada). 1 read, kept per screen.
   const VALS = { m: new Map(), get(k) { const e = this.m.get(k); return e && Date.now() - e.at < 120e3 ? e.list : null; }, has(k) { return !!this.get(k); }, set(k, list) { this.m.set(k, { at: Date.now(), list }); } };
   const valsBusy = new Map();
   function loadVals(k) {
-    const key = dk(q) + "|" + k;
+    const key = vkey(k);
     if (VALS.has(key)) return Promise.resolve();
     if (valsBusy.has(key)) return valsBusy.get(key); // one request per list at a time
     const run = (async () => {
-      if (!(await reserve(isDemo(q) ? 0 : 1)) || dk(q) + "|" + k !== key) return;
+      if (!(await reserve(isDemo(q) ? 0 : 1)) || vkey(k) !== key) return;
       const ac = new AbortController(), stop = setTimeout(() => ac.abort(), 15e3);
       try { const j = await api("/api/view" + qs({ ...q, v: "visits" }, { vals: k }), { signal: ac.signal }).then((x) => (x.ok ? x.json() : null)); if (j && j.vals) VALS.set(key, j.vals.list); } catch {}
       clearTimeout(stop);
@@ -792,14 +850,14 @@
   }
   document.addEventListener("click", (e) => {
     const f = e.target.closest(".vrow [data-f]");
-    if (f) { e.preventDefault(); e.stopPropagation(); go(vlink({ ...Object.fromEntries(activeF().map(([k]) => [k, q[k]])), [f.dataset.f]: f.dataset.fv })); return; }
-    const x = e.target.closest(".fchip .xx"); if (x) { const k = x.closest(".fchip").dataset.k; go(vlink({ ...Object.fromEntries(activeF().filter(([y]) => y !== k).map(([y]) => [y, q[y]])) })); return; }
+    if (f) { e.preventDefault(); e.stopPropagation(); go(vlink({ ...curF(), [f.dataset.f]: f.dataset.fv })); return; }
+    const x = e.target.closest(".fchip .xx"); if (x) { const k = x.closest(".fchip").dataset.k; go(vlink({ ...curF(), [k]: "" })); return; }
     const cb = e.target.closest(".fchip .b"); if (cb) { openFM(cb.closest(".fchip"), cb.closest(".fchip").dataset.k); return; }
     const ad = e.target.closest("#addf"); if (ad) { FM ? closeFM() : openFM(ad); return; }
     if (e.target.closest("#lmore")) { loadMore(); return; }
     if (FM && !FM.contains(e.target)) closeFM();
   }, true);
-  addEventListener("keydown", (e) => { if (e.key === "Escape" && FM) { closeFM(); const a = $("#addf"); if (a) a.focus(); } });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && FM) closeFM(true); });
 
   // ── Sites: one card per site with its own chart (the console's Sites view) ─────────────────────
   function bars(vals, c, o = {}) {
@@ -1100,7 +1158,7 @@
       pause: () => clearTimeout(timer),
     }, {
       $, app, api, at, backHeader, cache, cap, ctry,
-      dk, esc, fURL, fmt, go, link, LFK, loadDeploys, mark, marksFor,
+      dk, esc, fSel, fURL, fmt, go, link, LFK, loadDeploys, mark, marksFor,
       nice, NOF, plural, qs, rangeBar, rememberFunnelScope, reqMode, retryBtn, rows,
       schedule, setDock, showToast, sizes, source, X,
     });
@@ -1118,6 +1176,7 @@
     if (q.fdrop && funnel?.visit) {
       backHeader(["Funnels", funnel.visit.back], v); $("#range").innerHTML = "";
       setDock("visits"); app.innerHTML = visitsView(v); askAfterPaint(false);
+      if (FREOPEN) reopenFM();
       return;
     }
     backHeader(v.site ? ["Sites", link({ ...q, site: "", v: "sites" })] : null, v);
@@ -1131,6 +1190,7 @@
     app.innerHTML = `${err}${v.site ? siteView(v) : v.visits ? visitsView(v) : view === "sites" ? sitesView(v) : home(v)}${v.demo != null ? `<p class="built">Demo data, generated.</p>` : ""}`;
     if (v.searchConsole && v.site) loadSearch(v.site, v.all);
     askAfterPaint(v.ask === true);
+    if (FREOPEN && v.visits) reopenFM();
   }
   // Detail pages put a × back where the mark and greeting sit (the console's header).
   function backHeader(back, v) {
@@ -1715,6 +1775,7 @@
   // Moving between screens: same page, new query, no full reload.
   function go(href, push = true, keepDraft = false) {
     funnel?.navigate(new URL(href, location.href), keepDraft);
+    if (FREOPEN && FREOPEN.href !== href) FREOPEN = null; // only a filter toggle reopens its menu
     closeFM(); closeNMenu(); clearTimeout(liveTimer); if (liveAC) liveAC.abort();
     const u = new URL(href, location.href);
     q = clean(Object.fromEntries([...u.searchParams].filter(([k]) => KEEP.includes(k))));
@@ -1780,11 +1841,13 @@
     const g = e.target.closest && e.target.closest("[data-go]");
     if (g && e.target === g && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); go(g.dataset.go); return; }
     if (e.target.closest && e.target.closest("input, textarea")) return;
+    if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey && !FM && $("#addf")) { e.preventDefault(); openFM($("#addf")); return; }
     if (!last || !last.range || funnel?.draft || q.fdrop || q.v === "settings" || q.v === "usage") return;
     if (e.key === "ArrowLeft" && stepLink(last.range, -1)) go(stepLink(last.range, -1));
     if (e.key === "ArrowRight" && stepLink(last.range, 1)) go(stepLink(last.range, 1));
   });
 
+  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeNMenu(); if (menuOpen) closeMenu(); }); // a menu never jumps between card and sheet
   addEventListener("online", () => { if (failed === "offline") { failed = false; clearTimeout(timer); load("full"); } });
   addEventListener("offline", () => { if (!failed) { failed = "offline"; failedAt = Date.now(); paint(); } });
   document.addEventListener("visibilitychange", () => {

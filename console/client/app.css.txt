@@ -153,6 +153,7 @@ td .flag{margin-right:8px}.theme p .flag{margin:0 2px}.big .flag{width:24px;heig
 .tip .ink{color:var(--ink)}.tip .ter{color:var(--ter)}
 .cwhy{color:var(--ter);min-width:0;overflow:hidden;text-overflow:ellipsis}
 .hap{position:fixed;left:-99px;width:1px;height:1px;overflow:hidden;opacity:0}
+.card .callout{transition:opacity .16s var(--out)}.scrub .callout{opacity:0} /* the peak label steps aside while the chart details show */
 .callout{max-width:calc(100vw - 48px);overflow:hidden;text-overflow:ellipsis;position:absolute;transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:8px;background:var(--raised);box-shadow:var(--ring-shadow);font-size:12px;line-height:16px;white-space:nowrap;pointer-events:none}
 .callout .sw{width:6px;height:6px;border-radius:50%}
 /* world map */
@@ -289,6 +290,8 @@ td .mk{margin-right:8px}
 .fchip>.b:hover .v{color:var(--hover-ink)}
 .fchip .k{color:var(--sec)}.fchip .o{color:var(--ter)}.fchip .v{color:var(--ink);font-weight:500;display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .fchip .flag{width:14px;height:10px}.fchip .mk.sm{width:14px;height:14px;border-radius:var(--r-mark)}
+.fchip .v{overflow:visible}.fchip .v .vt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fchip .v .o{flex:none;font-weight:400}
+.fchip .flag,.fchip .mk.sm{display:block;flex:none}.fchip .ics{display:inline-flex;align-items:center;gap:4px;flex:none}
 .fchip .xx{flex:none;display:inline-flex;align-items:center;color:var(--icon);border-left:.5px solid var(--line);padding:0 6px;cursor:pointer;transition:background .12s,color .12s}
 .fchip .xx:hover{background:var(--hover-fill);color:var(--ink)}
 .fchip .xx svg,.addf svg{width:12px;height:12px}
@@ -312,6 +315,12 @@ td .mk{margin-right:8px}
 .fmenu:not(.rmenu) .mi.on:hover .n{color:var(--ink)}
 .fmenu .mi.on:focus-visible{background:var(--hover-fill)}
 .fmenu .mi svg{width:12px;height:12px;color:var(--icon)}
+/* multi-select rows: the box toggles and keeps the menu open, the name picks only that value */
+.fmenu .mi .cb{flex:none;width:16px;height:16px;border-radius:4px;display:grid;place-items:center;box-shadow:var(--sec) 0 0 0 1px inset;color:transparent;cursor:pointer}
+.fmenu .mi .cb svg{width:12px;height:12px;color:inherit}.fmenu .mi .cb:hover{box-shadow:var(--ink) 0 0 0 1px inset}.fmenu .mi .cb.off{opacity:.4;cursor:default}
+.fmenu .mi[aria-checked=true] .cb{background:var(--ink);box-shadow:none;color:var(--canvas)}
+.fmenu .msep{flex:none;height:1px;margin:4px 8px;background:var(--line)}
+.fmenu .mi .kk{flex:none;color:var(--ter)}
 .fmenu .none{padding:8px;color:var(--ter)}
 .vrow [data-f]{cursor:pointer;border-radius:4px}
 .vrow [data-f]:hover{color:var(--ink);text-decoration:underline;text-decoration-color:#ffffff40;text-underline-offset:3px}
@@ -529,6 +538,7 @@ html.ask-float{overflow:hidden}
   .vrow{grid-template-columns:72px 16px minmax(0,1fr) auto;height:56px;font-size:16px;line-height:24px;padding:0 16px}.vrow .t,.vrow .c{font-size:16px;line-height:24px}
   .fchip,.addf{height:36px;font-size:16px;line-height:24px}.addf{padding:0 12px}.fchip .xx{padding:0 10px}
   .fmenu .mi{height:44px;font-size:16px;line-height:24px;padding:0 12px}
+  .fmenu .mi .cb{width:20px;height:20px;position:relative}.fmenu .mi .cb svg{width:16px;height:16px}.fmenu .mi .cb::before{content:"";position:absolute;inset:-12px} /* a 44 px tap target for the box */
   .cwhy{display:none}.nmenu .nsave{height:44px;font-size:16px;line-height:24px;padding:0 16px}.nmenu .nform input,.nmenu .nadd input{height:44px}.nmenu .mi .e,.nmenu .mi .x{width:44px;height:44px;border-radius:8px}.nmenu .mi .e svg,.nmenu .mi .x svg{width:16px;height:16px}.nmenu .nadd input[type=datetime-local]{flex:1}.cal{width:auto}.cal .cd{height:44px;font-size:16px;line-height:24px}.cal .ch{height:44px;font-size:16px;line-height:24px}.cal .cm{width:44px;height:44px}.cal .cf{font-size:16px;line-height:24px}
   .hero h2,.nums b{font-size:20px;line-height:28px}
   .hero{padding:16px}.hero .lab{flex-direction:column;align-items:flex-start;gap:0}

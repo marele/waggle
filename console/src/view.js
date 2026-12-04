@@ -5,6 +5,7 @@ import { addDays, label, parseRange, resolve, short, step, versus } from "../../
 import { demoEvents, demoFunnels, readFunnel } from "./events.js";
 import { startOfDate } from "../../shared/clean.js";
 import { demoSize, demoReader, demoSites } from "../../shared/demo.js";
+import { filterParams, joinF } from "../../shared/filters.js";
 import { dayWindow, FILTERS, parseFilters, read, sampled, shapeVals, shapeVisits, shapeVisitsBy, shapeBoards, shapeHourly, shapeLatest, shapeRange, siteParams } from "./query.js";
 
 export function rangeTotals(x, scope, tz) {
@@ -90,20 +91,18 @@ export async function view(url, env, cfg, version, now = new Date(), { visitLimi
     const f = parseFilters({ ...q, fs: q.fs || q.site || "" }, sites); // a site page link into Visits is a site filter
     base.site = "";
     if (!f) return [400, { ...base, error: "filter", reads: 0 }];
-    const sc = f.fs ? [f.fs] : sites;
+    const sc = f.fs || sites; // several sites = any of them; none = all of them
     const off = Math.max(0, Math.min(5000, parseInt(q.off || "0", 10) || 0)); // rows already shown at `until` (keyset paging)
     const until = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(q.until || "") ? q.until : now.toISOString();
-    const p = { start: x.start.toISOString(), end: x.end.toISOString(), until, off, limit: visitLimit, ...siteParams(sc) };
-    for (const k of ["fp", "fc", "fd", "fk"]) if (f[k]) p[k] = f[k];
-    if (f.fr) { p.fr = f.fr; if (f.fr.startsWith("utm:")) p.fru = f.fr.slice(4); }
+    const p0 = { start: x.start.toISOString(), end: x.end.toISOString(), until, off, limit: visitLimit };
+    const p = { ...p0, ...siteParams(sc), ...filterParams(f) };
     const page = q.page === "1";
     if (page && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(q.since || "")) p.since = q.since; // live arrival: only what's newer than the top row
-    const vkey = base.key + "|visits|" + Object.keys(f).sort().map((k) => k + "=" + f[k]).join("&");
+    const vkey = base.key + "|visits|" + Object.keys(f).sort().map((k) => k + "=" + (Array.isArray(f[k]) ? joinF([...f[k]].sort()) : f[k])).join("&");
     // ?vals=fc: the values a filter can take with that filter left out (1 read), for its “Change” menu.
     if (FILTERS.includes(q.vals)) {
-      const k = q.vals, pv = { ...p };
-      delete pv[k]; delete pv.since; if (k === "fr") delete pv.fru; // only parameters the query uses are bound
-      if (k === "fs") Object.assign(pv, siteParams(sites)), Object.keys(pv).filter((x) => /^s\d+$/.test(x) && !Object.hasOwn(siteParams(sites), x)).forEach((x) => delete pv[x]);
+      const k = q.vals, fx = { ...f }; delete fx[k]; // that filter left out
+      const pv = { ...p0, ...siteParams(fx.fs || sites), ...filterParams(fx) };
       const rows = await read(src, "vals_" + k, pv, tz);
       if (rows === null) return [503, { ...base, key: vkey, error: "read", reads: readCount(1) }];
       return [200, { ...base, key: vkey + "|vals|" + k, reads: readCount(1), vals: { k, list: shapeVals(k, rows) } }];

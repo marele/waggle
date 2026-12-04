@@ -262,18 +262,61 @@ test("site icon links: apple-touch-icon and svg first, mask-icon never", async (
 
 test("visits filters: hostile values refused, values never in the SQL text", async () => {
   const { parseFilters, sqlFor } = await import("../console/src/query.js");
-  const sites = ["example.com"];
-  for (const bad of [{ fc: "US' OR 1=1" }, { fc: "us" }, { fd: "fridge" }, { fk: "all" }, { fp: "no-slash" }, { fs: "evil.com" }, { fr: "a b" }, { fr: "x'y" }, { fp: "/a\u0000" }])
+  const { filterParams } = await import("../shared/filters.js");
+  const sites = ["example.com", "blog.example.com"];
+  for (const bad of [{ fc: "US' OR 1=1" }, { fc: "us" }, { fd: "fridge" }, { fk: "all" }, { fk: "visit,view" }, { fp: "no-slash" }, { fs: "evil.com" }, { fr: "a b" }, { fr: "x'y" }, { fp: "/a\u0000" },
+    { fc: "US,us" }, { fs: "example.com,evil.com" }, { fp: "/a," }, { fc: Array.from({ length: 21 }, (_, i) => "A" + String.fromCharCode(65 + i)).join(",") }])
     assert.equal(parseFilters(bad, sites), null, JSON.stringify(bad));
   const f = parseFilters({ fc: "US", fr: "utm:news", fp: "/pricing", fd: "mobile", fk: "visit", fs: "example.com" }, sites);
-  assert.ok(f);
-  const p = { ...f, fru: "news", off: 50 };
+  assert.deepEqual(f, { fs: ["example.com"], fp: ["/pricing"], fr: ["utm:news"], fc: ["US"], fd: ["mobile"], fk: "visit" });
+  const p = { ...filterParams(f), off: 50 };
   for (const name of ["visits", "visitsBy"]) {
     const text = sqlFor[name](1, "UTC", p).query;
     for (const v of ["US", "news", "/pricing", "mobile"]) assert.ok(!text.includes(`'${v}'`), `${name} has ${v} inline`);
-    for (const ph of ["$fc", "$fru", "$fp", "$fd", "$until"]) assert.ok(text.includes(ph), `${name} misses ${ph}`);
+    for (const ph of ["$fc0", "$fu0", "$fp0", "$fd0", "$until"]) assert.ok(text.includes(ph), `${name} misses ${ph}`);
   }
   assert.ok(sqlFor.visits(1, "UTC", { off: 99999 }).query.includes("OFFSET 5000"));
+});
+
+test("visits filters: lists are OR inside a key, AND across keys; commas inside a value survive", async () => {
+  const { parseFilters, sqlFor, usedParams } = await import("../console/src/query.js");
+  const { filterParams, joinF, splitF, paramLists } = await import("../shared/filters.js");
+  const sites = ["example.com", "blog.example.com"];
+  assert.deepEqual(splitF(joinF(["/a,b", "/50%,off", "/x"])), ["/a,b", "/50%,off", "/x"]);
+  const f = parseFilters({ fs: "example.com,blog.example.com", fc: "US,XX,DE", fr: "google.com,utm:news,(direct)", fd: "mobile,unknown", fp: joinF(["/a,b", "/c"]) }, sites);
+  assert.deepEqual(f.fp, ["/a,b", "/c"]);
+  const p = filterParams(f);
+  assert.deepEqual(p, { fp0: "/a,b", fp1: "/c", fc0: "US", fcx: 1, fc1: "DE", fr0: "google.com", fu0: "news", frd: 1, fd0: "mobile", fdu: 1 });
+  assert.deepEqual(paramLists(p), { fp: ["/a,b", "/c"], fc: ["US", "DE", "XX"], fr: ["google.com", "utm:news", "(direct)"], fd: ["mobile", "unknown"], fk: "" });
+  const text = sqlFor.visitsBy(2, "UTC", p).query.replace(/\s+/g, " ");
+  assert.ok(text.includes("blob3 IN ($fp0, $fp1)") || /IN \(\$fp0, \$fp1\)/.test(text));
+  assert.match(text, /\(blob\d+ IN \(\$fc0, \$fc1\) OR blob\d+ IN \('XX', 'T1', ''\)\)/);
+  assert.match(text, /\(\(blob\d+ IN \(\$fr0\) AND blob\d+ = ''\) OR blob\d+ IN \(\$fu0\) OR \(blob\d+ = '' AND blob\d+ = ''\)\)/);
+  assert.match(text, /\(blob\d+ IN \(\$fd0\) OR blob\d+ = ''\)/);
+  // every value bound, no sentinel flag bound, and $fp1 never mistaken for $fp10
+  const many = filterParams(parseFilters({ fp: Array.from({ length: 12 }, (_, i) => "/p" + i).join(",") }, sites));
+  const bound = usedParams(sqlFor.visits(1, "UTC", many).query, { ...many, fcx: 1 });
+  assert.equal(Object.keys(bound).length, 12); assert.ok(!("fcx" in bound));
+  assert.deepEqual(parseFilters({ fc: "US,US" }, sites).fc, ["US"]); // duplicates fold
+  assert.ok(parseFilters({ fc: Array.from({ length: 20 }, (_, i) => "A" + String.fromCharCode(65 + i)).join(",") }, sites));
+});
+
+test("visits filters: the demo filters with the same OR/AND rules, and vals leave their own key out", async () => {
+  const { view } = await import("../console/src/view.js");
+  const NOW = new Date("2026-12-02T15:30:00Z"), cfg = { sites: [], timezone: "UTC", name: "" };
+  const get = async (s) => (await view(new URL("https://x/api/view?demo=7&r=7d&v=visits" + s), {}, cfg, "t", NOW))[1];
+  const all = await get(""), one = await get("&fd=mobile"), two = await get("&fd=mobile%2Cdesktop");
+  const views = (b) => b.visits.by.reduce((a, x) => a + x[3], 0);
+  assert.ok(views(one) > 0 && views(two) > views(one) && views(two) <= views(all));
+  const desk = await get("&fd=desktop"); assert.equal(views(two), views(one) + views(desk));
+  const both = await get("&fd=mobile&fc=US"); assert.ok(views(both) < views(one));
+  assert.ok(two.visits.rows.every((r) => ["mobile", "desktop"].includes(r[5])));
+  const sites = [...new Set(all.visits.by.map((x) => x[0]))].slice(0, 2);
+  const s2 = await get("&fs=" + encodeURIComponent(sites.join(",")));
+  assert.deepEqual([...new Set(s2.visits.by.map((x) => x[0]))].sort(), [...sites].sort());
+  const vals = await get("&fd=mobile&vals=fd");
+  assert.ok(vals.vals.list.length >= 2, "a filter's own values ignore that filter");
+  assert.equal((await get("&fd=fridge")).error, "filter");
 });
 
 test("visits count the same rows as the boards (window, real page views, sites, visit flag)", async () => {

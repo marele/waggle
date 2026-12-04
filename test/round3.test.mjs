@@ -25,17 +25,17 @@ test("utm wins when present: sources, filters, the feed and the Change menu", ()
   const src = sqlFor.sources(1).query;
   assert.match(src, /if\(blob10 != '', blob10, blob3\) AS src, if\(blob10 != '', 'u', if\(blob3 != '', 'r', ''\)\) AS kind/);
   const v = (p) => sqlFor.visits(1, "UTC", p).query;
-  assert.match(v({ fr: "utm:hn", fru: "hn" }), /AND blob10 = \$fru/);
-  assert.ok(!/blob3 = '' AND blob10 = \$fru/.test(v({ fr: "utm:hn", fru: "hn" })), "a utm filter doesn't need an empty referrer");
-  assert.match(v({ fr: "google.com" }), /blob3 = \$fr AND blob10 = ''/);
-  assert.match(v({ fr: "(direct)" }), /blob3 = '' AND blob10 = ''/);
+  assert.match(v({ fu0: "hn" }), /AND blob10 IN \(\$fu0\)/);
+  assert.ok(!/blob3 = '' AND blob10 IN \(\$fu0\)/.test(v({ fu0: "hn" })), "a utm filter doesn't need an empty referrer");
+  assert.match(v({ fr0: "google.com" }), /blob3 IN \(\$fr0\) AND blob10 = ''/);
+  assert.match(v({ frd: 1 }), /blob3 = '' AND blob10 = ''/);
   assert.equal(shapeVisits([{ t: "2026-12-02 10:00:00", site: "a.com", path: "/", ref: "news.ycombinator.com", utm: "hn", visit: "1" }])[0][3], "utm:hn");
   assert.deepEqual(shapeVals("fr", [{ a: "", b: "hn", visits: 2, views: 3 }, { a: "google.com", b: "", visits: 1, views: 1 }, { a: "", b: "", visits: 4, views: 4 }]).map((x) => x[0]), ["(direct)", "utm:hn", "google.com"]);
   // the demo reader follows the same rule
   const read = demoReader({ sites: SITES, tz: "UTC", now: new Date("2026-12-02T12:00:00Z") });
   const p = { start: "2026-12-02T00:00:00.000Z", end: "2026-12-02T12:00:00.000Z", until: "2026-12-02T12:00:00.000Z", s0: SITES[0], s1: SITES[1] };
   for (const r of read("sources", p)) assert.ok(r.kind === "u" ? r.src === "newsletter" : true);
-  assert.ok(read("visits", { ...p, fr: "utm:newsletter", fru: "newsletter" }).every((e) => e.utm === "newsletter"));
+  assert.ok(read("visits", { ...p, fu0: "newsletter" }).every((e) => e.utm === "newsletter"));
 });
 
 test("DST: one explicit rule for clock times the day skips or repeats", () => {

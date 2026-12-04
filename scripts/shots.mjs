@@ -71,6 +71,10 @@ const STATES = [
   // custom range: a 5-day span from the calendar, and the calendar open on it
   ["range-custom", `demo=7&r=span&from=${DAYS_AGO(9)}&to=${DAYS_AGO(5)}`, "#rmore[aria-pressed=true]"],
   ["range-calendar", `demo=7&r=span&from=${DAYS_AGO(9)}&to=${DAYS_AGO(5)}`, ".cal .cd.end", { click: ["#rmore", "[data-cal]"], phoneClick: ["#rbtn", "[data-cal]"] }],
+  // multi-select filters: a chip for several countries, the country list with boxes, Site with “All my sites”
+  ["filters-multi", "demo=7&v=visits&fc=US%2CGB%2CDE%2CFR&fd=mobile%2Cdesktop", ".fchip[data-k=fc] .ics"],
+  ["filters-menu", "demo=7&v=visits&fc=US%2CGB", ".fmenu .mi.ck[aria-checked=true] .cb", { click: [".fchip[data-k=fc] .b"] }],
+  ["filters-sites", "demo=7&v=visits&fs=example.com%2Cblog.example.com", ".fmenu .mi.all", { click: [".fchip[data-k=fs] .b"] }],
   ["visits-filtered", "demo=7&v=visits&r=7d&fc=US&fr=google.com", ".fchip"],
   ["visits-none", "demo=7&v=visits&fc=JP&fr=github.com&fd=tablet", ".feed .empty"],
   // since you last looked: a snapshot from two hours ago with nothing counted yet

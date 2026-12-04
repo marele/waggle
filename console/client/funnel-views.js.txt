@@ -1,6 +1,6 @@
 export function funnelViews(page, {
   $, app, api, at, backHeader, cache, cap, ctry,
-  dk, esc, fURL, fmt, go, link, LFK, loadDeploys, mark, marksFor,
+  dk, esc, fSel, fURL, fmt, go, link, LFK, loadDeploys, mark, marksFor,
   nice, NOF, plural, qs, rangeBar, rememberFunnelScope, reqMode, retryBtn, rows,
   schedule, setDock, showToast, sizes, source, X,
 }) {
@@ -546,7 +546,7 @@ export function funnelViews(page, {
   }
 
   function fVisitRows(skip) {
-    return fVisit.feed.filter((row) => LFK.every(([key, , get]) => key === skip || !page.query[key] || get(row) === page.query[key]));
+    return fVisit.feed.filter((row) => LFK.every(([key, , get]) => key === skip || !page.query[key] || fSel(key, page.query).includes(get(row))));
   }
 
   function fVisitView() {
