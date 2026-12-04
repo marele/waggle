@@ -52,3 +52,27 @@ test("percent-encoded text-direction controls go too", () => {
   assert.equal(cleanPath("/inv%E2%80%AEoice/%e2%81%a6x"), "/invoice/x");
   assert.equal(cleanPath("/caf%C3%A9"), "/caf%C3%A9");
 });
+
+test("replacing a file retries a locked rename on Windows only, and never leaves the temp file", async () => {
+  const { replaceFile } = await import("../scripts/lib.mjs");
+  const { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, renameSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "waggle-replace-"));
+  try {
+    const tmp = join(dir, "a.tmp"), target = join(dir, "a");
+    writeFileSync(target, "old"); writeFileSync(tmp, "new");
+    let tries = 0;
+    const locked = () => { tries++; throw Object.assign(new Error("locked"), { code: "EPERM" }); };
+    assert.throws(() => replaceFile(tmp, target, { platform: "win32", rename: locked }), /locked/);
+    assert.equal(tries, 10);
+    assert.equal(readFileSync(target, "utf8"), "old");
+    assert.equal(existsSync(tmp), false);
+    writeFileSync(tmp, "new"); tries = 0;
+    assert.throws(() => replaceFile(tmp, target, { platform: "linux", rename: locked }), /locked/);
+    assert.equal(tries, 1);
+    writeFileSync(tmp, "new"); tries = 0;
+    replaceFile(tmp, target, { platform: "win32", rename: (a, b) => { if (++tries < 3) locked(); return renameSync(a, b); } });
+    assert.equal(readFileSync(target, "utf8"), "new");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

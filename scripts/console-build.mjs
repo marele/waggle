@@ -1,4 +1,5 @@
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { replaceFile } from "./lib.mjs";
 import { join } from "node:path";
 import { transform } from "esbuild";
 
@@ -25,5 +26,5 @@ export async function buildConsole(root) {
   const target = join(root, "console/src/.waggle-console.js");
   const tmp = target + "." + crypto.randomUUID() + ".tmp";
   writeFileSync(tmp, entry, { flag: "wx" });
-  try { renameSync(tmp, target); } finally { rmSync(tmp, { force: true }); }
+  replaceFile(tmp, target);
 }

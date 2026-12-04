@@ -22,11 +22,13 @@ test("the upload build minifies both dashboard assets and keeps lazy JS as valid
   cpSync(new URL("../console/client", import.meta.url), join(root, "console/client"), { recursive: true });
   const target = join(root, "console/src/.waggle-console.js");
   writeFileSync(target, "previous build");
-  const previous = openSync(target, "r");
+  // POSIX: the build replaces the file atomically, so an open reader keeps the old build. Windows can't
+  // rename over a file that's open, so there the test only checks the build itself.
+  const previous = process.platform === "win32" ? null : openSync(target, "r");
   try {
     await buildConsole(root);
-    assert.equal(readFileSync(previous, "utf8"), "previous build");
-  } finally { closeSync(previous); }
+    if (previous !== null) assert.equal(readFileSync(previous, "utf8"), "previous build");
+  } finally { if (previous !== null) closeSync(previous); }
   const entry = readFileSync(target, "utf8");
   const asset = (name) => JSON.parse(entry.match(new RegExp(`^const ${name} = ("[^\n]*");`, "m"))[1]);
   for (const [name, file] of [["APP", "app.js.txt"], ["CSS", "app.css.txt"], ["ASK", "ask.js.txt"], ["FUNNEL_VIEWS", "funnel-views.js.txt"]]) {

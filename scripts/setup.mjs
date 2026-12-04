@@ -25,7 +25,7 @@
 // wrangler's disk log is off for every call (WRANGLER_WRITE_LOGS=false), so it never lands in a log
 // file either. One run per checkout at a time (.waggle-lock).
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +41,7 @@ import { fileURLToPath } from "node:url";
 }
 const { accessFrom } = await import("../shared/access.js");
 const { emit: pageEmit, lockDown, newRun, onAnswer, openInBrowser, pageStart } = await import("./page.mjs");
-const { KVS, PRIVATE, WORKERS, accessChange, officialRemote, accountConfig, adoptApproved, ambientToken, collectorCheck, collectorUrl, ensureSeed, foreign, onlyLockfile, pickAccount, releaseLock, renderCollector, resKey, resLabel, saltRead, sameWorker, scanOf, takeLock, tokenFrom, uninstallPlan, workerId } = await import("./lib.mjs");
+const { KVS, PRIVATE, WORKERS, replaceFile, accessChange, officialRemote, accountConfig, adoptApproved, ambientToken, collectorCheck, collectorUrl, ensureSeed, foreign, onlyLockfile, pickAccount, releaseLock, renderCollector, resKey, resLabel, saltRead, sameWorker, scanOf, takeLock, tokenFrom, uninstallPlan, workerId } = await import("./lib.mjs");
 const { dayOf, validTz } = await import("../shared/clean.js");
 const { cleanSite, validSite } = await import("../shared/config.js");
 
@@ -215,7 +215,7 @@ function readState() {
 function save() {
   const tmp = STATE + "." + crypto.randomUUID() + ".tmp";
   writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", { ...PRIVATE, flag: "wx" });
-  try { renameSync(tmp, STATE); } finally { rmSync(tmp, { force: true }); }
+  replaceFile(tmp, STATE);
 }
 
 // Wrangler's login, for the few API calls wrangler has no command for. Kept in memory, never printed

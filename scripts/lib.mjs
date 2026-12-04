@@ -1,6 +1,6 @@
 // Setup's decisions, kept apart from the script so tests can check them without Cloudflare:
 // which account, whether names collide, what the Workers build from, what a credential looks like.
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +8,19 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Every file setup writes in this folder is owner-only (state, setup events, answers, the page's port).
 export const PRIVATE = { mode: 0o600 };
+
+// Moves a finished temp file over its target, atomically. On Windows a rename onto a file another process
+// has open (a virus scanner, an editor) can fail with EPERM/EBUSY for a moment, so it retries briefly there.
+export function replaceFile(tmp, target, { platform = process.platform, rename = renameSync } = {}) {
+  try {
+    for (let i = 0; ; i++) {
+      try { rename(tmp, target); return; } catch (e) {
+        if (platform !== "win32" || i >= 9 || !["EPERM", "EBUSY", "EACCES"].includes(e?.code)) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
+  } finally { rmSync(tmp, { force: true }); }
+}
 
 // The names a Waggle install uses in a Cloudflare account.
 export const WORKERS = ["waggle", "waggle-collector"];
