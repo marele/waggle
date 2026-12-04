@@ -218,6 +218,7 @@ td.dim{color:var(--ter)}
 .mk{width:20px;height:20px;border-radius:var(--r-mark);flex:none;display:inline-block;object-fit:cover;box-shadow:#ffffff1f 0 0 0 .5px;vertical-align:-5px}
 .mk.sm{width:16px;height:16px;border-radius:var(--r-mark);vertical-align:-3px}
 td .mk.pm{display:none;margin-right:8px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}td .vh.pm{display:none}
 .row .k .spk{width:40px;height:12px;flex:none;margin-left:auto;opacity:.9}
 .mk.lg{width:32px;height:32px;border-radius:var(--r-mark)}
 i.mk{background:var(--c)}
@@ -485,7 +486,7 @@ html.ask-float{overflow:hidden}
   .dock .d{min-width:56px}
   .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.qrow{grid-template-columns:16px minmax(0,1fr) auto;height:48px;font-size:16px;line-height:24px}.qrow .z{display:none}
   .hide-s{display:none}
-  td .mk.pm{display:inline-block}
+  td .mk.pm{display:inline-block}td .vh.pm{display:inline}
   input,textarea,.abox textarea,.fmenu input{font-size:16px}
   .abox .field{margin:0 16px max(24px,calc(env(safe-area-inset-bottom) + 12px));min-height:56px;border-radius:16px;padding:8px 8px 8px 16px;align-items:center}.abox textarea{height:40px;padding:8px 0}.abox .send{width:40px;height:40px}.abox .send svg{width:16px;height:16px}.abox .me,.abox .tx{font-size:16px;line-height:24px}.abox .me{text-wrap:balance}.abox .tx{text-wrap:pretty}
   td{padding:12px 16px;max-width:140px;height:52px}td.pg{max-width:220px}
