@@ -25,6 +25,10 @@
     if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
     return `${Math.floor(s / 86400)} d ago`;
   }
+  // Phones (≤640) read page-view lists as sessions: short times, and back-to-back views from one site +
+  // country within 30 minutes fold into one row. key(x) → [time, site, country] for either row shape.
+  const agoS = (t) => { const m = Math.max(0, (Date.now() - Date.parse(t)) / 6e4); return m < 1 ? "now" : m < 60 ? Math.floor(m) + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d"; };
+  const foldVisits = (xs, key) => { const out = []; for (const x of xs) { const o = out[out.length - 1], [t, s, c] = key(x); if (o && o.s === s && o.c === c && Date.parse(key(o.xs[o.xs.length - 1])[0]) - Date.parse(t) < 1800e3) o.xs.push(x); else out.push({ s, c, xs: [x] }); } return out; };
   const clock = (iso, tz) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz }).format(new Date(iso));
   const nice = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
   const hh = (h) => String(h).padStart(2, "0") + ":00";
@@ -564,6 +568,16 @@
   // ── the latest page views (exact), Home and the site page ────────────────────────────────────
   function latestTable(v, multi, max) {
     const r = v.range, tz = v.timezone, L = v.latest || [];
+    const hd = `<div class="hd">${r.includesNow ? "Latest page views" : "Last page views in this range"}`;
+    if (innerWidth <= 640 && (L.length || r.includesNow || v.latest === null)) {
+      // Phones: Visits-style rows (32 mark, site · N pages / N visits + short time; flag · country · pages · source).
+      const list = foldVisits(L.slice(0, max), (x) => [x.t, x.site, x.country]).map(({ xs }) => {
+        const x = xs[0], nv = xs.filter((y) => y.visit).length, pages = [...new Set(xs.map((y) => y.path))];
+        const e = [...xs].reverse().find((y) => y.visit && (y.utm || y.ref)), src = e ? (e.utm ? e.utm + " (utm)" : refHost(e.ref)) : "";
+        return `<div class="vses"${multi ? ` data-go="${esc(siteLink(x.site))}"` : ""}>${mark(x.site)}<div class="tx"><div class="l1"><span class="n">${esc(x.site)}${pages.length > 1 ? ` <span class="ct">· ${pages.length} pages</span>` : nv > 1 ? ` <span class="ct">· ${nv} visits</span>` : ""}</span><span class="tm" title="${esc(nice(new Date(x.t).toLocaleDateString("en-CA", { timeZone: tz })) + " " + clock(x.t, tz))}">${agoS(x.t)}</span></div><div class="l2">${flag(x.country)}${esc(ctry(x.country))}<span class="pgs">· ${pages.map(esc).join(" ")}${src ? " · " + esc(src) : ""}</span></div></div></div>`;
+      }).join("");
+      return `<section class="card tbl rv mt" id="latest">${hd}</div><div class="feed lrows">${v.latest === null ? `<p class="empty fe">Couldn’t load this just now.</p>` : list || `<p class="empty fe">No visits yet today</p>`}</div></section>`;
+    }
     return L.length || r.includesNow || v.latest === null ? `<section class="card tbl rv mt" id="latest"><div class="hd">${r.includesNow ? "Latest page views" : "Last page views in this range"}<span><i class="hm">${v.latestSampled ? "may be a sample" : v.latestSampled === false ? "exact" : "newest kept"} · ${fmt(Math.min(max, L.length))} shown</i></span></div><table><thead><tr><th>When</th>${multi ? `<th class="hide-s">Site</th>` : ""}<th>Page</th><th class="hide-s">From</th><th class="hide-s">Country</th><th class="hide-s">Device</th></tr></thead><tbody>${v.latest === null ? `<tr><td colspan="6" class="dim">Couldn’t load this just now.</td></tr>` : L.length ? L.slice(0, max).map((x) => `<tr><td title="${esc(nice(new Date(x.t).toLocaleDateString("en-CA", { timeZone: tz })) + " " + clock(x.t, tz))}">${ago(x.t)}</td>${multi ? `<td class="hide-s">${mark(x.site, "sm")}${esc(x.site)}</td>` : ""}<td class="pg">${multi ? `${mark(x.site, "sm pm")}<span class="vh pm">${esc(x.site)} </span>` : ""}${esc(x.path)}</td><td class="hide-s ${x.ref || x.utm ? "" : "dim"}">${x.visit ? esc(x.utm ? x.utm + " (utm)" : x.ref ? refHost(x.ref) : "Direct") : x.nav === "reload" ? "Reload" : "Within the site"}</td><td class="hide-s">${flag(x.country)}${esc(ctry(x.country))}</td><td class="hide-s dim">${esc(cap(x.device || "unknown"))} · ${esc(x.browser)}</td></tr>`).join("") : `<tr><td colspan="6" class="dim">No visits yet today</td></tr>`}</tbody></table></section>` : "";
   }
 
@@ -687,12 +701,11 @@
     // fold into one row (mark, site · N pages, flag · country · the pages); today splits into Just now,
     // Last hour and Earlier today. Desktop keeps one row per page view.
     const PH = innerWidth <= 640;
-    const ago2 = (t) => { const m = Math.max(0, (Date.now() - Date.parse(t)) / 6e4); return m < 1 ? "now" : m < 60 ? Math.floor(m) + "m" : m < 1440 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d"; };
-    const sess = (xs) => { const out = []; for (const x of xs) { const o = out[out.length - 1]; if (o && o.xs[0][1] === x[1] && o.xs[0][4] === x[4] && Date.parse(o.xs[o.xs.length - 1][0]) - Date.parse(x[0]) < 1800e3) o.xs.push(x); else out.push({ xs: [x] }); } return out; };
+    const sess = (xs) => foldVisits(xs, (x) => [x[0], x[1], x[4]]);
     const srow = ({ xs }) => {
       const x = xs[0], nv = xs.filter((y) => y[7]).length, pages = [...new Set(xs.map((y) => y[2]))];
       const ct = pages.length > 1 ? pages.length + " pages" : nv > 1 ? nv + " visits" : "";
-      return `<div class="vses${xs.some((y) => NEWROWS.has(rowKey(y))) ? " new" : ""}" data-go="${esc(siteLink(x[1]))}">${mark(x[1])}<div class="tx"><div class="l1"><span class="n">${esc(x[1])}${ct ? ` <span class="ct">· ${ct}</span>` : ""}</span><span class="tm" title="${esc(clock(x[0], tz))}">${ago2(x[0])}</span></div><div class="l2">${fa("fc", x, flag(x[4]) + esc(ctry(x[4])))}<span class="pgs">· ${pages.map((pg) => fa("fp", xs.find((y) => y[2] === pg), esc(pg))).join(" ")}</span></div></div></div>${xs.some((y) => V.gapAfter === rowKey(y)) ? gap : ""}`;
+      return `<div class="vses${xs.some((y) => NEWROWS.has(rowKey(y))) ? " new" : ""}" data-go="${esc(siteLink(x[1]))}">${mark(x[1])}<div class="tx"><div class="l1"><span class="n">${esc(x[1])}${ct ? ` <span class="ct">· ${ct}</span>` : ""}</span><span class="tm" title="${esc(clock(x[0], tz))}">${agoS(x[0])}</span></div><div class="l2">${fa("fc", x, flag(x[4]) + esc(ctry(x[4])))}<span class="pgs">· ${pages.map((pg) => fa("fp", xs.find((y) => y[2] === pg), esc(pg))).join(" ")}</span></div></div></div>${xs.some((y) => V.gapAfter === rowKey(y)) ? gap : ""}`;
     };
     const tg = (x) => { const m = (Date.now() - Date.parse(x[0])) / 6e4; return m < 10 ? "Just now" : m < 60 ? "Last hour" : "Earlier today"; };
     const phoneGroup = (g) => {
@@ -1922,7 +1935,7 @@
     if (e.key === "ArrowRight" && stepLink(last.range, 1)) go(stepLink(last.range, 1));
   });
 
-  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeDMenu(); closeNMenu(); if (menuOpen) closeMenu(); if (last && last.visits && !last.failedOnly) { render(last); sizes(); } }); // a menu never jumps between card and sheet
+  matchMedia("(max-width:640px)").addEventListener("change", () => { closeFM(); closeDMenu(); closeNMenu(); if (menuOpen) closeMenu(); if (last && (last.visits || last.latest) && !last.failedOnly) { render(last); sizes(); } }); // a menu never jumps between card and sheet
   // Icons move once: on mouse hover (entering, not moving inside) or a tap.
   const icPlay = (e) => {
     const t = e.target.closest && e.target.closest("a,button"), sv = t && t.querySelector(":scope svg.ic");
