@@ -541,7 +541,7 @@
     const boards = `<section class="grid4 mt">
       ${board("Sites", esc(rlab), v.sites ? rows(per.map((s) => [s.site, s.visits, s.site]), { click: (x) => siteLink(x[2]), max: 7, site: true, whole: tot ?? 0, trend: wk.length > 1 ? (x) => { const m = (per.find((s) => s.site === x[2]) || {}).series || {}; const h = { ...(SPKH[x[2]] || {}), ...m }; return wk.map((d) => (h[d] && h[d].visits) || 0); } : null }) : `<p class="empty">Couldn’t load this just now.</p>`, "bsites")}
       ${board("Referrers", esc(rlab), B.sources ? rows(B.sources.map((x) => [x.key, x.visits]), { c: "var(--sec)", lab: srcLab(B.sources), whole: tot ?? 0, click: (x) => vlink({ fr: x[0] || "(direct)" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
-      ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views, x.site]), { lab: (k, x) => esc((multi ? x[2] + " · " : "") + (k || "/")), site: multi, whole: pv ?? 0, click: (x) => vlink({ fs: x[2], fp: x[0] || "/" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
+      ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views, x.site]), { lab: (k, x) => esc((multi ? x[2] + " · " : "") + (k || "/")), site: multi, whole: pv ?? 0, click: (x) => vlink({ fs: joinF([x[2]]), fp: joinF([x[0] || "/"]) }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
       ${board("Devices", esc(rlab), B.devices ? rows(B.devices.map((x) => [x.key, x.visits]), { c: "var(--sec)", lab: (k) => esc(cap(k || "unknown")), whole: tot ?? 0, click: (x) => vlink({ fd: x[0] || "unknown" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}
     </section>`;
 
@@ -591,7 +591,7 @@
       <h2>${h2}</h2>${day && !v.hours ? `<p class="empty">Couldn’t load the hours just now.</p>` : `<svg id="hchart" role="img" aria-label="Visits over time"></svg>`}
       <div class="legend"><span><i></i>Visits</span>${day && v.hours && v.hoursPrev && v.hoursPrev.hours.some((x) => x && x.visits) ? `<span><i class="d"></i>${r.includesNow ? "Yesterday" : "Day before"}</span>` : ""}<span id="deploy-key" hidden><i class="p"></i>Deploys</span>${notesBtn}</div><p id="deploy-note" class="built" hidden></p></section>
     <section class="grid2 mt">
-      ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views]), { c, whole: pv ?? 0, max: 8, click: (x) => vlink({ fs: z, fp: x[0] || "/" }) }) : fail)}
+      ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views]), { c, whole: pv ?? 0, max: 8, click: (x) => vlink({ fs: joinF([z]), fp: joinF([x[0] || "/"]) }) }) : fail)}
       ${board("Referrers", esc(rlab), B.sources ? rows(B.sources.map((x) => [x.key, x.visits]), { c, lab: srcLab(B.sources), whole: tot ?? 0, max: 8, click: (x) => vlink({ fs: z, fr: x[0] || "(direct)" }) }) : fail)}
       ${board("Countries", esc(rlab), B.countries ? rows(B.countries.map((x) => [x.key, x.visits]), { c, pre: (k) => flag(k), lab: (k) => esc(ctry(k)), whole: tot ?? 0, max: 8, click: (x) => vlink({ fs: z, fc: x[0] || "XX" }) }) : fail)}
       ${board("Devices", esc(rlab), B.devices ? rows(B.devices.map((x) => [x.key, x.visits]), { c, lab: (k) => esc(cap(k || "unknown")), whole: tot ?? 0, click: (x) => vlink({ fs: z, fd: x[0] || "unknown" }) }) : fail)}
@@ -1045,6 +1045,8 @@
       const same = JSON.stringify(j.notes) === JSON.stringify(st.list);
       st.list = j.notes;
       if (!same && last && $("#hchart")) drawCharts(last);
+      const nb = $("#notesbtn"), f = NMENU && NMENU.querySelector("form");
+      if (!same && nb && f && !NMENU.dataset.editing && !f.t.value) openNMenu(nb);
     });
   }
   // Notes on the chart's days: an hourly chart places them at their minute, a daily one on their day.
@@ -1058,7 +1060,15 @@
     return out;
   }
   const notesBtn = `<button class="lgb" id="notesbtn" type="button" aria-haspopup="dialog" aria-expanded="false"><i class="nt"></i>Notes</button>`;
-  const nLocal = (d) => { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  // The time field shows and reads the console's timezone (the one the charts use), not the browser's.
+  const nTz = () => (last ? last.timezone : undefined);
+  const nLocal = (d) => { const o = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: nTz(), hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(d).map((x) => [x.type, x.value])); return `${o.year}-${o.month}-${o.day}T${o.hour}:${o.minute}`; };
+  const nParse = (v) => { // "YYYY-MM-DDTHH:MM" in the console's timezone → Date
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(v || ""); if (!m) return new Date(NaN);
+    const wall = Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]);
+    const off = (t) => { const w = nLocal(new Date(t)).split(/[-T:]/).map(Number); return Date.UTC(w[0], w[1] - 1, w[2], w[3], w[4]) - Math.floor(t / 6e4) * 6e4; };
+    let t = wall - off(wall); t = wall - off(t); return new Date(t);
+  };
   const sortNotes = (l) => l.sort((a, b) => (a.t < b.t ? 1 : a.t > b.t ? -1 : 0)).slice(0, 300);
   async function notesSave(body) {
     NGEN++;
@@ -1083,7 +1093,7 @@
     const m = document.createElement("div"); m.className = "fmenu nmenu"; m.setAttribute("role", "dialog"); m.setAttribute("aria-label", "Chart notes");
     const list = NOTES?.list || [];
     const pen = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8.2 2.3l1.5 1.5-5.6 5.6-2 .5.5-2z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
-    m.innerHTML = `<div class="mh">Notes show as pins on the charts</div><form class="nform"><input name="t" maxlength="80" placeholder="What happened?" autocomplete="off" aria-label="Note" required><div class="nadd"><input name="d" type="datetime-local" value="${nLocal(new Date())}" aria-label="When"><button class="nsave" type="submit">Add note</button></div></form>
+    m.innerHTML = `<div class="mh">Notes show as pins on the charts</div><form class="nform"><input name="t" maxlength="80" placeholder="What happened?" autocomplete="off" aria-label="Note" required><div class="nadd"><input name="d" type="datetime-local" value="${nLocal(new Date())}" aria-label="When (${esc(nTz() || "local time")})" title="${esc(nTz() || "")}"><button class="nsave" type="submit">Add note</button></div></form>
       <div class="ml">${list.length ? list.map((x) => `<div class="mi" data-id="${esc(x.id)}"><button class="l ngo" type="button"${day(x.t) < dayAdd(todayOf(last), -89) || day(x.t) > todayOf(last) ? " disabled" : ""}>${esc(x.text)}</button><span class="n">${esc(nice(day(x.t)))}</span><button class="e" type="button" aria-label="Edit note">${pen}</button><button class="x" type="button" aria-label="Delete note">${XSVG}</button></div>`).join("") : `<p class="none">No notes yet.</p>`}</div>`;
     document.body.append(m); NMENU = m; b.setAttribute("aria-expanded", "true");
     const r = b.getBoundingClientRect(), up = r.bottom + 8 + m.offsetHeight > innerHeight - 8 && r.top - 8 - m.offsetHeight > 8;
@@ -1100,7 +1110,7 @@
     f.onsubmit = async (e) => {
       e.preventDefault();
       const text = f.t.value.trim(); if (!text) { f.t.focus(); return; }
-      const when = f.d.value ? new Date(f.d.value) : new Date(); if (isNaN(when) || busy) return;
+      const when = f.d.value ? nParse(f.d.value) : new Date(); if (isNaN(when) || busy) return;
       busy = true; sv.disabled = true;
       const orig = EDIT && list.find((x) => x.id === EDIT);
       const t = orig && f.d.value === nLocal(new Date(orig.t)) ? orig.t : when.toISOString(); // an untouched time keeps the original instant
@@ -1831,7 +1841,7 @@
   }
   addEventListener("popstate", () => go(location.href, false));
 
-  const menuItems = () => [...document.querySelectorAll("#menu a:not([aria-disabled=true])")];
+  const menuItems = () => [...document.querySelectorAll("#menu a:not([aria-disabled=true]), #menu button.mi[data-cal]")];
   function menuFocus(step) { // 0 = the checked item (or the first); ±1 = move, wrapping
     const it = menuItems(); if (!it.length) return;
     const i = it.indexOf(document.activeElement);
