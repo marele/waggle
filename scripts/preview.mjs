@@ -11,6 +11,7 @@ import { view } from "../console/src/view.js";
 import { health, settingsGet, settingsPost } from "../console/src/settings.js";
 import { getSettings } from "../shared/settings.js";
 import { ask } from "../console/src/ask.js";
+import { notesGet, notesPost } from "../console/src/notes.js";
 import { addDays } from "../shared/range.js";
 import { DEMO_SIZES, demoSites } from "../shared/demo.js";
 
@@ -79,6 +80,13 @@ createServer(async (req, res) => {
       from: addDays(date, -29), to: addDays(date, -2),
       rows: [["weekly planner", 42, 714, 2.4], ["printable calendar", 27, 504, 4.1], ["date calculator", 12, 340, 5.2]],
     });
+  }
+  // Chart notes: the demo's generated ones (the console edits demo notes in the page only).
+  if (url.pathname === "/api/notes") {
+    if (req.method === "POST" && req.headers.origin !== `http://localhost:${PORT}` && req.headers.origin !== `http://127.0.0.1:${PORT}`) return send(403, { error: "origin" });
+    let b = null; if (req.method === "POST") { let t = ""; for await (const c of req) { t += c; if (t.length > 2048) { req.destroy(); return; } } try { b = JSON.parse(t); } catch {} }
+    if (!url.searchParams.has("demo")) url.searchParams.set("demo", "7");
+    return send(...(req.method === "POST" ? await notesPost(url, b, ENV) : await notesGet(url, ENV)));
   }
   if (url.pathname === "/api/deploys") {
     const n = Number(url.searchParams.get("demo") ?? "7");

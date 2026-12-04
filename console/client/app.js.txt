@@ -120,10 +120,26 @@
 
   // ── the hero chart: smooth area, dashed comparison, the running point dashed, callout on the peak ─
   let heroArgs = null;
-  function tip(h, e) { const t = $("#tip"); t.innerHTML = h; t.style.opacity = 1; const w = t.offsetWidth; t.style.left = Math.max(8, Math.min(innerWidth - w - 8, e.clientX + 16)) + "px"; t.style.top = e.clientY + 16 + "px"; }
-  function untip() { $("#tip").style.opacity = 0; }
+  // The chart tooltip. On a phone it sits centred above the finger; a tap keeps it until the next touch.
+  let TAPRESET = null;
+  function tip(h, e) {
+    const t = $("#tip"); t.innerHTML = h; t.style.opacity = 1;
+    const w = t.offsetWidth, ht = t.offsetHeight, small = innerWidth <= 640;
+    t.style.left = Math.max(8, Math.min(innerWidth - w - 8, small ? e.clientX - w / 2 : e.clientX + 16)) + "px";
+    const top = small && e.clientY - ht - 24 > 8 ? e.clientY - ht - 24 : e.clientY + 16;
+    t.style.top = Math.max(8, Math.min(innerHeight - ht - 8, top)) + "px";
+  }
+  function untip() {
+    const t = $("#tip"); t.style.opacity = 0;
+    if (t.classList.contains("tap")) { t.classList.remove("tap"); const f = TAPRESET; TAPRESET = null; f?.(); }
+  }
+  addEventListener("pointerdown", (e) => { if ($("#tip").classList.contains("tap") && !e.target.closest("#hhit")) untip(); }, true);
+  addEventListener("scroll", () => { if ($("#tip").classList.contains("tap")) untip(); }, { passive: true });
+  // A light tap you can feel: vibrate where there is one, else the iOS switch's own haptic.
+  const HAP = (() => { let l = null; return () => { try { if (navigator.vibrate) { navigator.vibrate(8); return; } if (!l) { const i = document.createElement("input"); i.type = "checkbox"; i.setAttribute("switch", ""); i.id = "hapsw"; i.tabIndex = -1; l = document.createElement("label"); l.htmlFor = "hapsw"; l.className = "hap"; l.setAttribute("aria-hidden", "true"); l.append(i); document.body.append(l); } l.click(); } catch {} }; })();
   function hero(el, vals, prev, labels, c, tipFn, o = {}) {
     heroArgs = [el.id, vals, prev, labels, c, tipFn, o];
+    if ($("#tip").classList.contains("tap")) untip(); // a redraw dismisses a tapped tooltip
     const Wd = Math.max(320, Math.round(el.clientWidth) || 800), H = Wd < 600 ? 240 : 320, pl = 0, pr = 40, pt = 72, pb = 28, iw = Wd - pl - pr, ih = H - pt - pb, n = vals.length;
     const mx = Math.max(4, ...vals, ...(prev || []));
     const stp = (() => { const p = Math.pow(10, Math.floor(Math.log10(mx))); for (const m of [0.2, 0.5, 1, 2, 5]) if (mx / (m * p) <= 4) return Math.max(1, m * p); return 10 * p; })(); // at most 4 steps, on 1/2/5 values
@@ -149,12 +165,18 @@
     }
     g += `<line id="hx" y1="${pt}" y2="${pt + ih}" stroke="#ffffff29" visibility="hidden"/><rect x="${pl}" y="0" width="${iw}" height="${H}" fill="transparent" id="hhit"/>`;
     el.setAttribute("viewBox", `0 0 ${Wd} ${H}`); el.setAttribute("height", H); el.innerHTML = g;
+    // Notes: one ink diamond per slot (hour or day), at the note's own minute on an hourly chart.
+    const npins = new Map();
+    for (const m of o.notes || []) { if (m.i < 0 || m.i >= n) continue; const k = Math.min(n - 1, Math.round(m.i)); if (!npins.has(k)) npins.set(k, []); npins.get(k).push(m); }
+    const noteRows = (k) => (npins.get(k) || []).slice(0, 3).map((m) => `<div><span class="ink">“${esc(m.text)}”</span><span>${esc(clock(m.t, o.tz))}</span></div>`).join("");
     const host = el.parentElement; host.querySelectorAll(".callout").forEach((x) => x.remove());
     const pk = vals.slice(0, upto + 1).reduce((b, v, i) => (v > vals[b] ? i : b), 0);
     if (vals[pk] > 0) {
       const r = el.getBoundingClientRect(), hr = host.getBoundingClientRect(), sx = r.width / Wd, sy = r.height / H;
       el.insertAdjacentHTML("beforeend", `<line x1="${X(pk)}" x2="${X(pk)}" y1="${pt - 28}" y2="${Y(vals[pk]) - 6}" stroke="#ffffff59" stroke-width=".5"/>`);
-      const co = document.createElement("div"); co.className = "callout"; co.innerHTML = c(pk); host.append(co);
+      // The peak names a note made just before it (up to two slots back): “why the jump”.
+      const why = [...npins].filter(([k]) => k <= pk && k >= pk - 2).flatMap(([, ms]) => ms).filter((m) => m.i <= pk).sort((a, b) => (a.t < b.t ? 1 : -1))[0];
+      const co = document.createElement("div"); co.className = "callout"; co.innerHTML = c(pk) + (why ? `<span class="cwhy">· “${esc(why.text)}” just before</span>` : ""); host.append(co);
       const cw = co.offsetWidth; co.style.left = r.left - hr.left + Math.max(cw / 2, Math.min(r.width - cw / 2, X(pk) * sx)) + "px"; co.style.top = r.top - hr.top + (pt - 28) * sy + "px";
     }
     const hit = el.querySelector("#hhit"), hx = el.querySelector("#hx");
@@ -168,7 +190,7 @@
         (marks.length > 5 ? `<div><span>${marks.length - 5} more</span></div>` : ""));
       el.insertAdjacentHTML("beforeend", `<g class="pin" tabindex="0" role="img" aria-label="${esc(summary)}"><line x1="${x}" x2="${x}" y1="${y}" y2="${Y(0)}" stroke="${ink}" stroke-opacity=".28" stroke-dasharray="1 3" pointer-events="none"/><circle cx="${x}" cy="${y}" r="8" fill="transparent"/><circle cx="${x}" cy="${y}" r="3" fill="var(--canvas)" stroke="${ink}" stroke-width="1.5"/></g>`);
       const pin = el.lastElementChild;
-      const show = () => { const r = pin.firstElementChild.nextElementSibling.getBoundingClientRect(); tip(tipFn(i) + details.get(i), { clientX: r.right, clientY: r.top }); };
+      const show = () => { const r = pin.firstElementChild.nextElementSibling.getBoundingClientRect(); tip(tipFn(i) + details.get(i) + noteRows(i), { clientX: r.right, clientY: r.top }); };
       pin.onfocus = pin.onpointerenter = pin.onclick = show;
       pin.onblur = pin.onpointerleave = untip;
       if (o.pinLabels && marks.length) {
@@ -183,8 +205,36 @@
         }
       }
     }
-    hit.onmousemove = (e) => { const r = el.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * Wd, i = Math.max(0, Math.min(n - 1, Math.round(((x - pl) / iw) * (n - 1)))); hx.setAttribute("x1", X(i)); hx.setAttribute("x2", X(i)); hx.setAttribute("visibility", "visible"); tip(tipFn(i) + (details.get(i) || ""), e); };
-    hit.onmouseleave = () => { hx.setAttribute("visibility", "hidden"); untip(); };
+    for (const [k, ms] of npins) {
+      const x = X(Math.min(n - 1, ms[0].i)), y = pt - 8;
+      el.insertAdjacentHTML("beforeend", `<g class="npin" tabindex="0" role="img" aria-label="${esc(`Note, ${labels[k]}: ${ms.map((m) => m.text).join("; ")}`)}"><line x1="${x}" x2="${x}" y1="${y}" y2="${Y(0)}" stroke="var(--ink)" stroke-opacity=".22" stroke-dasharray="1 3" pointer-events="none"/><circle cx="${x}" cy="${y}" r="8" fill="transparent"/><rect x="${x - 3}" y="${y - 3}" width="6" height="6" rx="1" transform="rotate(45 ${x} ${y})" fill="var(--ink)"/></g>`);
+      const pin = el.lastElementChild;
+      const show = () => { const r = pin.querySelector("circle").getBoundingClientRect(); tip(tipFn(k) + (details.get(k) || "") + noteRows(k), { clientX: r.right, clientY: r.top }); };
+      pin.onfocus = pin.onpointerenter = show;
+      pin.onblur = pin.onpointerleave = untip;
+    }
+    // Hover shows the slot's details; a click opens the site that led it (Home). On touch there is no
+    // hover: a tap shows the same details above the finger, a second tap on the same slot opens it.
+    const slot = (e) => { const r = el.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * Wd; return Math.max(0, Math.min(n - 1, Math.round(((x - pl) / iw) * (n - 1)))); };
+    const card = el.closest(".card");
+    let ptype = "mouse", tapI = -1, raf = 0, pev = null;
+    const show = (i, e, tap) => {
+      hx.setAttribute("x1", X(i)); hx.setAttribute("x2", X(i)); hx.setAttribute("visibility", "visible"); card?.classList.add("scrub");
+      const to = o.open ? o.open(i) : null;
+      hit.classList.toggle("go", !!to);
+      tip(tipFn(i) + (details.get(i) || "") + noteRows(i) + (to ? `<div><span class="ter">${tap ? "Tap again to open" : "Click to open"} ${esc(to[0])}</span><span></span></div>` : ""), e);
+    };
+    const hide = () => { pev = null; cancelAnimationFrame(raf); raf = 0; hx.setAttribute("visibility", "hidden"); card?.classList.remove("scrub"); untip(); };
+    hit.onpointerdown = hit.onpointermove = (e) => { ptype = e.pointerType; };
+    hit.onmousemove = (e) => { if (ptype === "touch") return; pev = e; if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pev && hit.isConnected) show(slot(pev), pev, false); }); };
+    hit.onmouseleave = () => { if (ptype !== "touch") hide(); };
+    hit.onclick = (e) => {
+      const i = slot(e), to = o.open ? o.open(i) : null;
+      if (ptype === "touch" && tapI !== i) { tapI = i; show(i, e, true); $("#tip").classList.add("tap"); TAPRESET = () => { tapI = -1; hx.setAttribute("visibility", "hidden"); card?.classList.remove("scrub"); }; return; }
+      if (ptype === "touch" && to) HAP();
+      tapI = -1;
+      if (to) { hide(); go(to[1]); }
+    };
   }
   addEventListener("resize", () => { if (heroArgs) { const el = document.getElementById(heroArgs[0]); if (el) hero(el, ...heroArgs.slice(1)); } });
 
@@ -413,7 +463,7 @@
       : `${fmt(tot)} visits, ${fmt(Math.round(tot / Math.max(1, days.length)))} a day`;
     const heroCard = `<div class="card hero rv"><div class="lab"><span>${day ? nice(r.to) : nice(r.first) + " – " + nice(r.last)}</span><span>${day ? "Per hour" : "Per day"}</span></div>
       <h2>${h2}</h2>${day && !v.hours ? `<p class="empty">Couldn’t load the hours just now.</p>` : `<svg id="hchart" role="img" aria-label="Visits over time"></svg>`}
-      <div class="legend"><span><i></i>Visits${multi ? ", all sites" : ""}</span>${day && v.hours && yHourly && yHourly.some((x) => x) ? `<span><i class="d"></i>${r.includesNow ? "Yesterday" : "Day before"}</span>` : ""}<span id="deploy-key" hidden><i class="p"></i>Deploys</span></div><p id="deploy-note" class="built" hidden></p></div>`;
+      <div class="legend"><span><i></i>Visits${multi ? ", all sites" : ""}</span>${day && v.hours && yHourly && yHourly.some((x) => x) ? `<span><i class="d"></i>${r.includesNow ? "Yesterday" : "Day before"}</span>` : ""}<span id="deploy-key" hidden><i class="p"></i>Deploys</span>${notesBtn}</div><p id="deploy-note" class="built" hidden></p></div>`;
 
     const ct = (v.boards && v.boards.countries) || null;
     const mapCard = `<section class="card mapcard rv"><div class="m"><div class="hd2">Where visits come from<span>${ct ? ct.filter((x) => x.key).length : 0} ${ct && ct.filter((x) => x.key).length === 1 ? "country" : "countries"} · ${esc(rlab.toLowerCase())}</span></div><svg id="worldmap-slot"></svg></div>${board("Countries", esc(rlab), ct ? rows(ct.map((x) => [x.key, x.visits]), { c: "var(--sec)", pre: (k) => flag(k), lab: (k) => esc(ctry(k)), max: 7, whole: tot ?? 0, click: (x) => vlink({ fc: x[0] || "XX" }) }) : `<p class="empty">Couldn’t load this just now.</p>`)}</section>`;
@@ -471,7 +521,7 @@
     </section>
     <section class="card hero rv mt"><div class="lab"><span>${day ? "Per hour" : "Per day"}</span><span>${day ? nice(r.to) : nice(r.first) + " – " + nice(r.last)}</span></div>
       <h2>${h2}</h2>${day && !v.hours ? `<p class="empty">Couldn’t load the hours just now.</p>` : `<svg id="hchart" role="img" aria-label="Visits over time"></svg>`}
-      <div class="legend"><span><i></i>Visits</span>${day && v.hours && v.hoursPrev && v.hoursPrev.hours.some((x) => x && x.visits) ? `<span><i class="d"></i>${r.includesNow ? "Yesterday" : "Day before"}</span>` : ""}<span id="deploy-key" hidden><i class="p"></i>Deploys</span></div><p id="deploy-note" class="built" hidden></p></section>
+      <div class="legend"><span><i></i>Visits</span>${day && v.hours && v.hoursPrev && v.hoursPrev.hours.some((x) => x && x.visits) ? `<span><i class="d"></i>${r.includesNow ? "Yesterday" : "Day before"}</span>` : ""}<span id="deploy-key" hidden><i class="p"></i>Deploys</span>${notesBtn}</div><p id="deploy-note" class="built" hidden></p></section>
     <section class="grid2 mt">
       ${board("Pages", esc(rlab), B.pages ? rows(B.pages.map((x) => [x.path, x.views]), { c, whole: pv ?? 0, max: 8, click: (x) => vlink({ fs: z, fp: x[0] || "/" }) }) : fail)}
       ${board("Referrers", esc(rlab), B.sources ? rows(B.sources.map((x) => [x.key, x.visits]), { c, lab: srcLab(B.sources), whole: tot ?? 0, max: 8, click: (x) => vlink({ fs: z, fr: x[0] || "(direct)" }) }) : fail)}
@@ -837,6 +887,105 @@
       if (DEPLOYS === state && last && deployKey(last) === key && ($("#hchart") || $("#funnel-chart"))) drawCharts(last);
     })();
   }
+  // ── Chart notes: short lines you pin on the charts (KV, no Analytics reads), loaded after the
+  // numbers like the deploy pins. The demo's notes are generated; editing them stays in this page.
+  let NOTES = null, NMENU = null, NGEN = 0;
+  function loadNotes() {
+    const key = String(q.demo ?? "");
+    if (NOTES?.key === key && (NOTES.busy || (q.demo != null && NOTES.at) || Date.now() - NOTES.at < 60e3)) return;
+    const st = { key, busy: true, list: NOTES?.key === key ? NOTES.list : [], at: 0 }, gen = NGEN;
+    NOTES = st;
+    api("/api/notes" + qs(q.demo == null ? {} : { demo: q.demo }), { signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+      st.busy = false; st.at = Date.now();
+      if (NOTES !== st || gen !== NGEN || !j || !Array.isArray(j.notes)) return; // a save meanwhile wins
+      const same = JSON.stringify(j.notes) === JSON.stringify(st.list);
+      st.list = j.notes;
+      if (!same && last && $("#hchart")) drawCharts(last);
+    });
+  }
+  // Notes on the chart's days: an hourly chart places them at their minute, a daily one on their day.
+  function notesFor(days, hourly, tz) {
+    const out = [];
+    for (const m of NOTES?.list || []) {
+      const d = new Date(m.t).toLocaleDateString("en-CA", { timeZone: tz });
+      if (hourly) { if (d === days[0]) { const [h, mi] = lparts(m.t, tz); out.push({ ...m, i: h + mi / 60 }); } }
+      else { const i = days.indexOf(d); if (i >= 0) out.push({ ...m, i }); }
+    }
+    return out;
+  }
+  const notesBtn = `<button class="lgb" id="notesbtn" type="button" aria-haspopup="dialog" aria-expanded="false"><i class="nt"></i>Notes</button>`;
+  const nLocal = (d) => { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const sortNotes = (l) => l.sort((a, b) => (a.t < b.t ? 1 : a.t > b.t ? -1 : 0)).slice(0, 300);
+  async function notesSave(body) {
+    NGEN++;
+    const list = NOTES?.list || [];
+    if (q.demo != null) { // the demo saves nothing: the change lives in this page only
+      const t = body.t && new Date(body.t).toISOString(), text = body.text;
+      NOTES.list = sortNotes(body.op === "del" ? list.filter((n) => n.id !== body.id) : body.op === "edit" ? list.map((n) => (n.id === body.id ? { id: n.id, t, text } : n)) : [{ id: "local-" + NGEN, t, text }, ...list]);
+      return true;
+    }
+    try {
+      const r = await api("/api/notes", { redirect: "follow", cache: "default", body });
+      if (!r.ok) throw 0;
+      const j = await r.json(); NGEN++;
+      NOTES = { key: "", busy: false, list: Array.isArray(j.notes) ? j.notes : list, at: Date.now() };
+      return true;
+    } catch { showToast("err", "Couldn’t save the note", "Try again in a moment."); return false; }
+  }
+  function closeNMenu() { NMENU?.remove(); NMENU = null; $("#notesbtn")?.setAttribute("aria-expanded", "false"); }
+  function openNMenu(b) {
+    closeNMenu();
+    const tz = last ? last.timezone : undefined, day = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: tz });
+    const m = document.createElement("div"); m.className = "fmenu nmenu"; m.setAttribute("role", "dialog"); m.setAttribute("aria-label", "Chart notes");
+    const list = NOTES?.list || [];
+    const pen = `<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8.2 2.3l1.5 1.5-5.6 5.6-2 .5.5-2z" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>`;
+    m.innerHTML = `<div class="mh">Notes show as pins on the charts</div><form class="nform"><input name="t" maxlength="80" placeholder="What happened?" autocomplete="off" aria-label="Note" required><div class="nadd"><input name="d" type="datetime-local" value="${nLocal(new Date())}" aria-label="When"><button class="nsave" type="submit">Add note</button></div></form>
+      <div class="ml">${list.length ? list.map((x) => `<div class="mi" data-id="${esc(x.id)}"><span class="l">${esc(x.text)}</span><span class="n">${esc(nice(day(x.t)))}</span><button class="e" type="button" aria-label="Edit note">${pen}</button><button class="x" type="button" aria-label="Delete note">${XSVG}</button></div>`).join("") : `<p class="none">No notes yet.</p>`}</div>`;
+    document.body.append(m); NMENU = m; b.setAttribute("aria-expanded", "true");
+    const r = b.getBoundingClientRect(), up = r.bottom + 8 + m.offsetHeight > innerHeight - 8 && r.top - 8 - m.offsetHeight > 8;
+    m.style.setProperty("--mo", up ? "bottom left" : "top left");
+    m.style.maxHeight = Math.max(160, up ? r.top - 16 : innerHeight - r.bottom - 16) + "px";
+    m.style.top = (up ? r.top - 8 - m.offsetHeight : r.bottom + 8) + "px";
+    m.style.left = Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.left)) + "px";
+    const f = m.querySelector("form"), sv = m.querySelector(".nsave");
+    let EDIT = null, busy = false;
+    // Editing: the pencil fills the form and the button reads Save note; Esc (or the pencil again) goes back to adding.
+    const stopEdit = () => { EDIT = null; delete m.dataset.editing; f.t.value = ""; f.d.value = nLocal(new Date()); sv.textContent = "Add note"; m.querySelectorAll(".mi.ed").forEach((x) => x.classList.remove("ed")); };
+    m._stopEdit = stopEdit;
+    const done = () => { if (last && $("#hchart")) drawCharts(last); };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const text = f.t.value.trim(); if (!text) { f.t.focus(); return; }
+      const when = f.d.value ? new Date(f.d.value) : new Date(); if (isNaN(when) || busy) return;
+      busy = true; sv.disabled = true;
+      const orig = EDIT && list.find((x) => x.id === EDIT);
+      const t = orig && f.d.value === nLocal(new Date(orig.t)) ? orig.t : when.toISOString(); // an untouched time keeps the original instant
+      const ok = await notesSave(EDIT ? { op: "edit", id: EDIT, text, t } : { op: "add", text, t });
+      busy = false;
+      if (ok) { closeNMenu(); done(); b.focus(); } else sv.disabled = false;
+    };
+    for (const x of m.querySelectorAll(".mi .e")) x.onclick = () => {
+      const row = x.closest(".mi"), n = list.find((y) => y.id === row.dataset.id); if (!n) return;
+      if (EDIT === n.id) { stopEdit(); f.t.focus(); return; }
+      stopEdit(); EDIT = n.id; m.dataset.editing = "1"; row.classList.add("ed");
+      f.t.value = n.text; f.d.value = nLocal(new Date(n.t)); sv.textContent = "Save note"; f.t.focus(); f.t.select();
+    };
+    for (const x of m.querySelectorAll(".mi .x")) x.onclick = async () => {
+      if (busy) return; busy = true; x.disabled = true;
+      const ok = await notesSave({ op: "del", id: x.closest(".mi").dataset.id });
+      busy = false;
+      if (ok) { done(); const nb = $("#notesbtn"); if (nb) openNMenu(nb); } else x.disabled = false;
+    };
+    f.t.focus({ preventScroll: true });
+  }
+  document.addEventListener("click", (e) => { const b = e.target.closest("#notesbtn"); if (!b) return; NMENU ? closeNMenu() : openNMenu(b); });
+  addEventListener("pointerdown", (e) => { if (NMENU && !NMENU.contains(e.target) && !e.target.closest("#notesbtn")) closeNMenu(); });
+  addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !NMENU) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (NMENU.dataset.editing) { NMENU._stopEdit(); NMENU.querySelector("form").t.focus(); return; }
+    closeNMenu(); $("#notesbtn")?.focus();
+  }, true);
   function drawCharts(v) {
     if (funnel?.plot(v)) return;
     const hc = document.getElementById("hchart");
@@ -845,18 +994,26 @@
       const r = v.range, tz = v.timezone;
       loadDeploys(v);
       const { marks, reasons } = DEPLOYS;
+      loadNotes();
       const pins = (days, hourly) => marksFor(marks, v.site ? [v.site] : v.all || [], days, hourly, tz);
       const pinOptions = { tz };
+      // Home with several sites: a click (or a second tap) on a slot opens the site that led it.
+      const multi = !v.site && (v.all || []).length > 1;
+      const lead = (get) => { let b = null; for (const s of v.sites || []) { const n = get(s); if (n > 0 && (!b || n > b[1])) b = [s.site, n]; } return b ? [b[0], siteLink(b[0])] : null; };
       if (r.kind === "day" && v.hours) {
         const hrs = v.hours.hours, n = v.hours.now;
         const vals = hrs.map((x) => (x ? x.visits : 0)), prev = v.hoursPrev ? v.hoursPrev.hours.map((x) => (x ? x.visits : 0)) : null;
         const [h0, m0] = lparts(v.at, tz);
         pinOptions.pins = pins([r.to], true);
+        pinOptions.notes = notesFor([r.to], true, tz);
+        if (multi && v.siteHours) pinOptions.open = (i) => lead((s) => { const h = v.siteHours[s.site]; return (h && h[i]) || 0; });
         hero(hc, vals, prev, vals.map((_, i) => hh(i)), (i) => `${hh(i)} · ${fmt(vals[i])} visits`, (i) => `<b>${hh(i)}</b><div><span>${r.includesNow ? "Today" : nice(r.to)}</span><span>${fmt(vals[i])}</span></div>${prev ? `<div><span>${r.includesNow ? "Yesterday" : "Day before"}</span><span>${fmt(prev[i])}</span></div>` : ""}`, { ...pinOptions, upto: r.includesNow ? n : 23, now: r.includesNow ? h0 + m0 / 60 : null, partial: r.includesNow });
       } else if (r.kind !== "day" && v.series) {
         const ds = v.series.filter((d) => d.d >= r.first && d.d <= r.last);
         const vals = ds.map((d) => d.visits);
         pinOptions.pins = pins(ds.map((d) => d.d), false);
+        pinOptions.notes = notesFor(ds.map((d) => d.d), false, tz);
+        if (multi) pinOptions.open = (i) => lead((s) => (s.series && s.series[ds[i].d] ? s.series[ds[i].d].visits : 0));
         hero(hc, vals, null, ds.map((d) => nice(d.d)), (i) => `${nice(ds[i].d)} · ${fmt(vals[i])} visits`, (i) => `<b>${W[dayParse(ds[i].d).getUTCDay()]} ${nice(ds[i].d)}</b><div><span>People</span><span>${fmt(ds[i].people)}</span></div><div><span>Visits</span><span>${fmt(ds[i].visits)}</span></div><div><span>Page views</span><span>${fmt(ds[i].views)}</span></div>`, { ...pinOptions, partial: r.includesNow });
       }
       $("#deploy-key").hidden = !pinOptions.pins?.size;
@@ -1502,7 +1659,7 @@
   // Moving between screens: same page, new query, no full reload.
   function go(href, push = true, keepDraft = false) {
     funnel?.navigate(new URL(href, location.href), keepDraft);
-    closeFM(); clearTimeout(liveTimer); if (liveAC) liveAC.abort();
+    closeFM(); closeNMenu(); clearTimeout(liveTimer); if (liveAC) liveAC.abort();
     const u = new URL(href, location.href);
     q = clean(Object.fromEntries([...u.searchParams].filter(([k]) => KEEP.includes(k))));
     if (q.v !== "usage") clearTimeout(usageMidnight);
@@ -1628,7 +1785,7 @@
   // ↑ at the top goes back to the box; Enter in the box picks the first match; Home / End.
   addEventListener("keydown", (e) => {
     if (e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-    const m = e.target.closest && e.target.closest(".fmenu"); if (!m) return;
+    const m = e.target.closest && e.target.closest(".fmenu"); if (!m || m.classList.contains("nmenu")) return;
     const items = [...m.querySelectorAll(".mi:not([disabled])")]; if (!items.length) return;
     if (e.target.tagName === "INPUT") { if (e.key === "ArrowDown") { e.preventDefault(); items[0].focus(); } else if (e.key === "Enter") { e.preventDefault(); items[0].click(); } return; }
     const i = items.indexOf(document.activeElement);

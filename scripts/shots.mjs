@@ -63,6 +63,10 @@ const STATES = [
   // and Settings with the switch Off
   ["ask", "demo=7&ask=1", ".abox .ans .dcard .bar", { wait: 3600, viewport: true }], // fixed panel: a full-page capture re-lays it out
   ["ask-off", "demo=7&v=settings&ask=0", "body:has(.askp[hidden]) [data-ask='0'].on"],
+  // chart notes: the ink diamonds on Home (today and 7 days) and the Notes menu open with its add form
+  ["notes-pins", "demo=7&r=7d", "#hchart .npin"],
+  ["notes-menu", "demo=7", ".nmenu .nform .nsave", { click: ["#notesbtn"] }],
+  ["notes-site", "demo=7&r=30d&site=example.com", "#hchart .npin"],
   ["visits-filtered", "demo=7&v=visits&r=7d&fc=US&fr=google.com", ".fchip"],
   ["visits-none", "demo=7&v=visits&fc=JP&fr=github.com&fd=tablet", ".feed .empty"],
   // since you last looked: a snapshot from two hours ago with nothing counted yet
@@ -210,6 +214,7 @@ for (const [name, query, must, opt = {}] of STATES) {
       })()` }, sessionId);
       if (flow.result?.exceptionDetails) errors.push(flow.result.exceptionDetails.exception?.description || "Funnels flow failed");
     }
+    for (const sel of opt.click || []) { await ev(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: "center" }); document.querySelector(${JSON.stringify(sel)})?.click()`); await sleep(400); } // open a menu or step through a control
     const has = await ev(`!!document.querySelector(${JSON.stringify(must)})`);
     const overflow = await ev("document.documentElement.scrollWidth - innerWidth");
     const design = (await ev(`(${check})(${JSON.stringify(DESIGN)}, innerWidth)`)) || ["design check didn't run"];

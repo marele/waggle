@@ -14,6 +14,7 @@ import { mcp } from "./mcp.js";
 import { postBody } from "./body.js";
 import { deployMarks } from "./cloudflare.js";
 import { search } from "./search.js";
+import { notesRoute } from "./notes.js";
 import { usage } from "./usage.js";
 import PAGE from "../client/index.html";
 import APP from "../client/app.js.txt"; // the page script, served as text (a .js import would be bundled as code)
@@ -169,6 +170,8 @@ export default {
       if (url.searchParams.has("demo")) return json({ error: "demo" }, 400);
       try { await forgetOthers(env, req.headers.get("cf-connecting-ip")); return json({ ...(await myNetworks(env, req.headers.get("cf-connecting-ip"))), relay: isRelay(req.cf && req.cf.asn) }); } catch { return json({ error: "store" }, 503); }
     }
+    // Chart notes: KV only (no Analytics reads); the demo gets generated notes and saves nothing.
+    if (url.pathname === "/api/notes") { const [st, b] = await notesRoute(req, env, url); return json(b, st); }
     if (url.pathname === "/api/health" && req.method === "GET") { const [st, b] = await health(url, env, CFG, gate, VERSION); return json(b, st); }
     if (url.pathname === "/api/usage" && req.method === "GET") {
       if (url.searchParams.has("demo")) return json({ error: "demo" }, 404);

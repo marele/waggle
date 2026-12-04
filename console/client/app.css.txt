@@ -138,6 +138,21 @@ td .flag{margin-right:8px}.theme p .flag{margin:0 2px}.big .flag{width:24px;heig
 .legend i.d{border-top-style:dashed;border-color:var(--ter)}
 .legend i.h{width:12px;height:8px;border:0;background:repeating-linear-gradient(135deg,#edeef038 0 1px,transparent 1px 4px)}
 .legend i.p{width:8px;height:8px;border:1.5px solid var(--sec);border-radius:50%}
+/* chart notes: the Notes legend button, the ink diamond in the key, the menu's add form and rows */
+.legend i.nt{width:6px;height:6px;border:0;border-radius:2px;background:var(--ink);transform:rotate(45deg);margin:0 1px}
+.legend .lgb{display:inline-flex;align-items:center;gap:8px;color:var(--ter);border-radius:6px;padding:0 6px;margin:0 -6px;transition:color .12s,background .12s}
+.legend .lgb:hover,.legend .lgb[aria-expanded=true]{color:var(--ink);background:var(--hover-fill)}
+.nmenu .nform{display:flex;flex-direction:column;padding-bottom:4px}.nmenu .nadd{display:flex;gap:4px;padding:0 4px 4px}.nmenu .nadd input{margin:0;flex:1;min-width:0}
+.nmenu .nadd input[type=datetime-local]{flex:none;width:auto;color:var(--sec);color-scheme:dark}
+.nmenu .nsave{height:28px;padding:0 12px;border-radius:6px;background:var(--active);color:var(--ink);flex:none}.nmenu .nsave:hover{background:#2c3036}.nmenu .nsave:disabled{opacity:.5}
+.nmenu .mi{gap:4px}.nmenu .mi .l{color:var(--ink)}.nmenu .mi .n{margin-right:4px}.nmenu .mi:hover{background:none}.nmenu .mi.ed{background:#ffffff0a}
+.nmenu .mi .e,.nmenu .mi .x{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;color:var(--ter);flex:none}.nmenu .mi .e:hover,.nmenu .mi .x:hover,.nmenu .mi.ed .e{background:var(--hover-fill);color:var(--ink)}
+.nmenu .mi .e svg,.nmenu .mi .x svg{width:12px;height:12px;color:currentColor}
+.npin{cursor:default;outline:0}.npin:focus-visible rect{stroke:var(--ink);stroke-width:2}
+#hhit.go{cursor:pointer}
+.tip .ink{color:var(--ink)}.tip .ter{color:var(--ter)}
+.cwhy{color:var(--ter);min-width:0;overflow:hidden;text-overflow:ellipsis}
+.hap{position:fixed;left:-99px;width:1px;height:1px;overflow:hidden;opacity:0}
 .callout{max-width:calc(100vw - 48px);overflow:hidden;text-overflow:ellipsis;position:absolute;transform:translate(-50%,-100%);display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:8px;background:var(--raised);box-shadow:var(--ring-shadow);font-size:12px;line-height:16px;white-space:nowrap;pointer-events:none}
 .callout .sw{width:6px;height:6px;border-radius:50%}
 /* world map */
@@ -505,6 +520,7 @@ html.ask-float{overflow:hidden}
   .vrow{grid-template-columns:72px 16px minmax(0,1fr) auto;height:56px;font-size:16px;line-height:24px;padding:0 16px}.vrow .t,.vrow .c{font-size:16px;line-height:24px}
   .fchip,.addf{height:36px;font-size:16px;line-height:24px}.addf{padding:0 12px}.fchip .xx{padding:0 10px}
   .fmenu .mi{height:44px;font-size:16px;line-height:24px;padding:0 12px}
+  .cwhy{display:none}.nmenu .nsave{height:44px;font-size:16px;line-height:24px;padding:0 16px}.nmenu .nform input,.nmenu .nadd input{height:44px}.nmenu .mi .e,.nmenu .mi .x{width:44px;height:44px;border-radius:8px}.nmenu .mi .e svg,.nmenu .mi .x svg{width:16px;height:16px}.nmenu .nadd input[type=datetime-local]{flex:1}
   .hero h2,.nums b{font-size:20px;line-height:28px}
   .hero{padding:16px}.hero .lab{flex-direction:column;align-items:flex-start;gap:0}
   .tbl .hd .hm{display:none}.tbl .hd .more{margin-left:0}
