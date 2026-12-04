@@ -2,7 +2,7 @@
   "name": "waggle",
   "version": "0.3.0",
   "private": true,
-  "description": "Open-source, cookieless web analytics for Cloudflare Workers and any site, inside your own Cloudflare account.",
+  "description": "Open-source, cookieless analytics for sites and apps on Cloudflare Workers and any other site, inside your own Cloudflare account.",
   "keywords": [
     "analytics",
     "web-analytics",

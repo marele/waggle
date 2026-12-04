@@ -1,8 +1,8 @@
 # Waggle
 
-![Waggle: open-source analytics for Cloudflare Workers](docs/banner.png)
+![Waggle: open-source analytics for sites and apps on Cloudflare Workers](docs/banner.png)
 
-Open-source, cookieless web analytics for Cloudflare Workers, and for any other site, running inside your own Cloudflare account. No third party, no cookies, no stored IPs.
+Open-source, cookieless analytics for sites and apps on Cloudflare Workers, and for any other site, running inside your own Cloudflare account. No third party, no cookies, no stored IPs.
 
 Worker bees do a waggle dance to tell the hive where the flowers are. Here, Workers tell you where your visitors come from.
 
