@@ -8,9 +8,9 @@ export const DESIGN = {
   phone: 640,
   // font size (px) → allowed line heights (px)
   type: {
-    desktop: { 12: [16, 20], 14: [20], 16: [24], 20: [20], 24: [32], 32: [40], 40: [48], 96: [88] },
+    desktop: { 12: [16, 20], 14: [20], 16: [24], 20: [20], 24: [32], 32: [40], 40: [48], 80: [72] },
     // phones: no 14; running and secondary text is 16/24, labels and captions 12/16
-    phone: { 12: [16, 20], 16: [24], 20: [28], 24: [32], 32: [40], 72: [72] },
+    phone: { 12: [16, 20], 16: [24], 20: [28], 24: [32], 32: [40], 64: [64] },
   },
   weights: [300, 400, 500, 600],
   // text colours: ink, one muted grey (sec = ter), up, down; canvas = text on an ink fill (primary button)

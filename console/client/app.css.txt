@@ -25,7 +25,7 @@
   --r-2:2px;--r-4:4px;--r-6:6px;--r-8:8px;--r-12:12px;--r-16:16px;--r-card:24px;--r-full:999px;
   /* type: size/line-height pairs (14/20 = desktop dense rows only; phones use 16/24) */
   --fs-12:12px;--lh-12:16px;--fs-14:14px;--lh-14:20px;--fs-16:16px;--lh-16:24px;--fs-20:20px;--lh-20:28px;--fs-24:24px;--lh-24:32px;
-  --fs-32:32px;--lh-32:40px;--fs-40:40px;--lh-40:48px;--fs-72:72px;--lh-72:72px;--fs-96:96px;--lh-96:88px;
+  --fs-32:32px;--lh-32:40px;--fs-40:40px;--lh-40:48px;--fs-64:64px;--lh-64:64px;--fs-80:80px;--lh-80:72px;
   --sans:"Inter",system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;
   /* spacing: the 4-grid; 2 only for insets and the dock's micro-gaps */
   --sp-4:4px;--sp-8:8px;--sp-12:12px;--sp-16:16px;--sp-20:20px;--sp-24:24px;--sp-32:32px;--sp-40:40px;--sp-48:48px;--sp-56:56px;
@@ -82,7 +82,7 @@ a{color:inherit;text-decoration:none}
 .card.link:hover{background:var(--card-hover-fill)}
 .theme.link{cursor:pointer;transition:background .12s}.card.theme.link:hover{background:var(--card-hover-fill)}
 .share i[data-go]{cursor:pointer;transition:filter .12s}.share i[data-go]:hover{filter:brightness(1.3)}
-.leadband p a.ln{color:inherit;text-decoration:underline;text-decoration-color:#ffffff00;text-underline-offset:3px;text-decoration-thickness:1px;transition:text-decoration-color .12s}.leadband p a.ln:hover{text-decoration-color:currentColor}
+.leadband p a.ln{text-decoration:underline;text-decoration-color:#ffffff00;text-underline-offset:4px;text-decoration-thickness:1px;transition:text-decoration-color .12s}.leadband p a.ln:hover{text-decoration-color:currentColor}
 .mapcard .lit[data-go]{cursor:pointer;transition:fill-opacity .12s}.mapcard .lit[data-go]:hover{fill-opacity:1}
 tbody tr[data-go]{cursor:pointer}tbody tr[data-go]:hover{background:#ffffff08}
 .lmore{display:flex;justify-content:center;padding:8px 20px 20px}
@@ -100,17 +100,19 @@ td .flag{margin-right:8px}.theme p .flag{margin:0 2px}.big .flag{width:24px;heig
 .kpi .viz{margin-top:auto;height:32px}
 .bigrow{display:flex;align-items:baseline;gap:8px}.bigrow .dl{font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
 .meter{margin-top:auto;height:8px;border-radius:4px;background:#ffffff0f;overflow:hidden}.meter i{display:block;height:8px;border-radius:4px;background:var(--ink);background-image:linear-gradient(180deg,#ffffff24,#ffffff00 50%,#00000020)}
-/* lead band: the number is the hero */
-.leadband{display:grid;grid-template-columns:auto minmax(0,1fr);gap:48px;align-items:end;padding:24px 0 40px}
-@media (min-width:641px){.leadband p{position:relative;top:-6px}} /* last line sits on the numeral baseline */
-.huge{color:var(--strong);font-weight:300;font-size:96px;line-height:88px;letter-spacing:-.04em}
-.leadband .cap{margin-top:12px;display:flex;gap:12px;align-items:center;color:var(--ter);font-size:12px;line-height:16px}
-.leadband p{font-size:16px;line-height:24px;font-weight:500;letter-spacing:0;color:var(--strong);text-wrap:pretty;max-width:560px}
-.leadband p b{color:var(--strong);font-weight:500}
-.leadband p em{font-style:normal;color:var(--ter)}
+/* lead band, A2 (ported from stats 5 Dec): numeral 80/72 + one 24/32 sentence two cards wide, 56 after the numeral; the caption hangs under the numeral without widening its column */
+.leadband{display:grid;grid-template-columns:auto calc((100% - 48px)/2 + 16px);justify-content:start;gap:56px;align-items:end;padding:24px 0 40px}
+.huge{color:var(--strong);font-weight:300;font-size:80px;line-height:72px;letter-spacing:-.04em;min-width:64px}
+.leadband .cap{width:0;white-space:nowrap;margin-top:12px;color:var(--sec);font-size:12px;line-height:16px}
+.leadband p{margin:0;font-size:24px;line-height:32px;letter-spacing:-.01em;font-weight:400;color:var(--sec);text-wrap:pretty;overflow-wrap:anywhere}
+.leadband p em{font-style:normal}
+.leadband .wide .cap{width:auto} /* a short numeral or a long caption: the caption sets the column, so it never runs under the timestamp */
+.leadband p b,.leadband p a.ln{color:var(--ink);font-weight:400}
+.leadband .since{margin-bottom:16px}
+@media (max-width:1100px){.leadband{grid-template-columns:auto minmax(0,1fr)}}
 .split .stack>.card{flex:1}
 @supports (corner-shape:squircle){.card{corner-shape:squircle;border-radius:var(--r-card)}}
-.leadband .upd{margin-top:16px;color:var(--ter);font-size:12px;line-height:16px}
+.leadband .upd{margin-top:16px;color:var(--sec);font-size:12px;line-height:16px}
 .kpis.quiet .kpi{min-height:0;padding:20px;gap:4px}
 .kpis.quiet .big{font-size:24px;line-height:32px}
 .kpis.quiet .viz{height:24px;margin-top:8px}
@@ -426,7 +428,7 @@ html,body{overscroll-behavior:none}
 .abox .nx button:hover{color:var(--ink)}
 /* health board */
 /* tabular figures everywhere; the baked font’s tnum maps digits only, so hyphens, spaces and punctuation keep their text widths */
-html{font-variant-numeric:tabular-nums}
+*,*::before,*::after{font-variant-numeric:tabular-nums!important} /* on every element: `font:` shorthands (body, buttons, inputs) reset it, so an html rule never reached a number */
 /* hover: the header comb shimmers, cells lighting in a fixed random order */
 .hello[href]:hover .mark path{animation:tshim 1.2s linear infinite;animation-delay:var(--r)}
 @keyframes tshim{0%{opacity:1}25%{opacity:.18}100%{opacity:.18}}
@@ -541,7 +543,7 @@ html.ask-float{overflow:hidden}
   .rmenu .rsteps{display:flex;gap:8px;padding:8px 4px 4px}.rmenu .rsteps button{flex:1;height:40px;border-radius:8px;background:#ffffff0f;color:var(--ink);font-size:16px;line-height:24px}.rmenu .rsteps button:disabled{opacity:.35}
   .hello .t{display:none}
   .bhead h1{font-size:32px;line-height:40px}
-  .leadband{grid-template-columns:1fr;gap:16px;padding:8px 0 24px}.huge{font-size:72px;line-height:72px}
+  .leadband{grid-template-columns:1fr;gap:16px;padding:8px 0 24px}.huge{font-size:64px;line-height:64px}.leadband .cap{width:auto}.leadband p{font-size:20px;line-height:28px}
   .dock .d{min-width:56px}
   .facts{grid-template-columns:repeat(2,minmax(0,1fr))}.qrow{grid-template-columns:16px minmax(0,1fr) auto;height:48px;font-size:16px;line-height:24px}.qrow .z{display:none}
   .hide-s{display:none}

@@ -506,7 +506,6 @@
     rec += ".";
     const src = v.boards && v.boards.sources && v.boards.sources[0];
     if (src && tot) rec += ` <em>Most visits came ${src.key ? "from " + esc(source(src.key)) : "direct"}.</em>`;
-    const dl = p ? pct(ppl, p.people) : null;
     const upd = r.includesNow ? `Updated ${clock(v.at, tz)} · counting since setup` : `${nice(r.first)}${r.first !== r.last ? " – " + nice(r.last) : ""} · final`;
 
     // tiles
@@ -559,9 +558,21 @@
     const ek = emptyKind(v);
     if (ek === "fresh" || ek === "range") return emptyScreen(ek, v);
 
+    // A2 hero (ported from stats, 5 Dec): the numeral, then one sentence that says what the cards don't:
+    // the change in visits vs before (a % only when both sides have 30+ visits and it doesn’t round to 0, else a plain count); with no comparison, the lead site.
+    const vs = (n) => (n === 1 ? "visit" : "visits");
+    const than = day ? (r.includesNow ? "than at this time yesterday" : "than the day before") : "than " + r.versus.replace(/^vs /, ""); // same period the KPIs compare with (month, span, N days)
+    let hs = "";
+    if (tot != null && p && p.visits != null && !ax) {
+      const prev = p.visits, d = tot - prev, dv = pct(tot, prev);
+      if (tot >= 30 && prev >= 30 && dv !== 0) hs = `<b>${Math.abs(dv)}%</b> ${dv > 0 ? "more" : "fewer"} visits ${than}.`;
+      else hs = d === 0 ? `As many visits as ${than.slice(5)}.` : `<b>${fmt(Math.abs(d))}</b> ${d > 0 ? "more" : "fewer"} ${vs(Math.abs(d))} ${than}.`;
+    }
+    if (!hs && multi && leadP && leadP.people) hs = `<a class="ln" href="${esc(siteLink(leadP.site))}" data-nav>${esc(leadP.site)}</a> got the most, <b>${about}${fmt(leadP.people)}</b>.`;
+    if (!hs) hs = rec; // no comparison and one site: the plain recap
     return `<section class="leadband rv">
-        <div><div class="huge">${fmt(ppl)}</div><div class="cap"><span>${about}${ppl === 1 ? "person" : "people"} ${day ? dayWord : "in " + ndays + " days, counted daily"}</span><span>${fmt(tot)} ${tot === 1 ? "visit" : "visits"} · ${fmt(pv)} page ${pv === 1 ? "view" : "views"}</span>${dl != null ? `<span class="${dl >= 0 ? "up" : "down"}" title="People ${esc(why)}">${dl >= 0 ? "+" : ""}${dl}%</span>` : ""}</div></div>
-        <div>${sinceLine(v)}<p>${rec}</p><div class="upd" id="upd">${esc(upd)}</div></div>
+        <div${String(fmt(ppl)).length < 3 || about || !day ? ` class="wide"` : ""}><div class="huge">${fmt(ppl)}</div><div class="cap">${about}${ppl === 1 ? "person" : "people"} ${day ? dayWord : "in " + ndays + " days, counted daily"}</div></div>
+        <div>${sinceLine(v)}<p>${hs}</p><div class="upd" id="upd">${esc(upd)}</div></div>
       </section>
       ${`${kpis}
       <section class="split"><div class="stack">${waitCards}${leadCard}${nowCard}${waiting.length ? "" : srcCard}</div>${heroCard}</section>

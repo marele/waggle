@@ -28,12 +28,13 @@ Two jobs: a huge light number, and small text that labels it. Nothing in between
 
 | Role | Desktop (size/line-height · weight) | Phone ≤640 |
 |---|---|---|
-| Hero number (`.huge`) | 96/88 · 300 | 72/72 · 300 |
+| Hero number (`.huge`) | 80/72 · 300 | 64/64 · 300 |
+| Hero sentence (`.leadband p`) | 24/32 · 400, grey with the facts in ink | 20/28 |
 | Page title (`.bhead h1`) | 40/48 · 400 | 32/40 |
 | Big number in a card (`.big`) | 24/32 · 400 | 24/32 (KPI cards 20/28) |
 | Ask card lead (`.abox .dcard .lead b`) | 32/40 · 400 | 32/40 |
 | Quiet numbers, chart title, state titles (`.nums b`, `.hero h2`, `.state h3`, `.es-card h3`) | 24/32 · 400 | 20/28 (`.state h3` stays 24/32) |
-| Card titles, page text, lead sentence (`.theme h3`, `.leadband p`, `.flab h2`) | 16/24 · 500 (titles) or 400 (text) | 16/24 |
+| Card titles, page text (`.theme h3`, `.flab h2`) | 16/24 · 500 (titles) or 400 (text) | 16/24 |
 | Dense rows: Settings values, Ask chat, fields (`.kv`, `.srow`, `.field`, `.abox`, `.lnk`) | **14/20 · 400** | 16/24 |
 | Everything else: labels, rows, table cells, pills, buttons, axes, captions | 12/16 · 400 or 500 | 12/16 for labels, captions, pills, axes, buttons, the dock; **16/24 for running and secondary text** |
 | Card prose and Ask follow-ups (`.theme p`, `.abox .nx button`) | 12/20 | 16/24 |
