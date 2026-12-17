@@ -221,7 +221,7 @@ export function funnelSuggestions(data) {
     const f = shell(steps);
     const stats = funnelStats(data, f);
     return { ...f, counts: stats.counts, ok: honest(stats), score: i === 0 && signup && paid ? Infinity : stats.counts[1] };
-  }).filter((f) => f.score > 0 && f.ok).map(({ ok, ...f }) => f).sort((a, b) => b.score - a.score).slice(0, 3);
+  }).filter((f) => f.counts[1] > 0 && f.ok).map(({ ok, ...f }) => f).sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
 // What the empty Funnels screen offers for one site:

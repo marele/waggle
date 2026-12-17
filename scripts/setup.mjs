@@ -42,7 +42,8 @@ import { fileURLToPath } from "node:url";
 const { accessFrom } = await import("../shared/access.js");
 const { emit: pageEmit, lockDown, newRun, onAnswer, openInBrowser, pageStart } = await import("./page.mjs");
 const { KVS, PRIVATE, WORKERS, replaceFile, accessChange, officialRemote, accountConfig, adoptApproved, ambientToken, collectorCheck, collectorUrl, ensureSeed, foreign, onlyLockfile, pickAccount, releaseLock, renderCollector, resKey, resLabel, saltRead, sameWorker, scanOf, takeLock, tokenFrom, uninstallPlan, workerId } = await import("./lib.mjs");
-const { dayOf, validTz } = await import("../shared/clean.js");
+const { validTz } = await import("../shared/clean.js");
+const { saltKeys, SALT_TTL } = await import("../shared/salt.js");
 const { cleanSite, validSite } = await import("../shared/config.js");
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -477,15 +478,13 @@ function kv() {
 // collector never makes one in a beacon (one writer per day: the hourly cron, and this first seed), so a fresh install counts people from its first visit. Only a key
 // KV confirms is missing is written: a failed read never replaces a salt that may exist.
 function seedSalts(tz) {
-  for (const t of [Date.now(), Date.now() + 86400000]) {
-    const day = dayOf(t, tz);
-    const key = "salt:" + day;
+  for (const key of saltKeys(tz)) {
     const has = wrangler(["kv", "key", "get", key, "--namespace-id", state.saltKv, "--remote", "--text"], { quiet: true });
     const r = saltRead(has, key);
     if (r === "keep") continue;
     if (r === "fail") { flagWarn("Couldn’t check today’s people counter (KV didn’t answer); the collector’s hourly job makes it. People may show as incomplete for up to an hour."); continue; }
     const salt = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const w = wrangler(["kv", "key", "put", key, salt, "--namespace-id", state.saltKv, "--ttl", String(49 * 3600), "--remote"], { quiet: true });
+    const w = wrangler(["kv", "key", "put", key, salt, "--namespace-id", state.saltKv, "--ttl", String(SALT_TTL), "--remote"], { quiet: true });
     if (!w.ok) die("Couldn’t prepare today’s people counter (KV write failed). Run setup again.");
   }
 }

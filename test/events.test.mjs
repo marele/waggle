@@ -331,6 +331,13 @@ test("the empty Funnels screen picks A (events), D (pages only) or the simple st
   assert.equal(funnelStart(funnelRows(lone, [], x, "2026-12-10")), null);
 });
 
+test("a payment from a different cohort cannot hide a completed signup path", () => {
+  const rows = [hit(d, 1, "a", a), hit(d, 2, "a", b)];
+  const data = funnelRows(rows, [{ d: "2026-12-03", event: "paid", age: 0, n: 1 }], x, "2026-12-10");
+  assert.deepEqual(funnelSuggestions(data).map((s) => s.name), ["/pricing → signup"]);
+  assert.deepEqual(funnelStart(data).counts, [1, 1]);
+});
+
 test("an event-to-event suggestion follows the order people did the two events in", () => {
   const d = "2026-12-02", at = (off, person, key) => ({ t: Date.parse(d) + off, d, person, path: "/x", event: key, visit: "", country: "GB", device: "desktop" });
   const offered = (rows) => funnelSuggestions(funnelRows(rows, [], x, "2026-12-10")).map((s) => [s.name, s.counts]);
