@@ -154,7 +154,7 @@ export async function view(url, env, cfg, version, now = new Date(), { visitLimi
     ...shaped,
     siteFunnels: site ? (cfg.funnels || []).filter((f) => f.site === site) : undefined,
     reads: readCount(reads),
-    complete: !shaped.cut && !prevCut && [daily, compare ? dailyPrev : true, day ? hrs : true, pg, sr, ct, dv, latest].every((r) => r !== null),
+    complete: !shaped.cut && !prevCut && [daily, compare ? dailyPrev : true, day ? hrs : true, pg, sr, ct, dv, latest, extraTop].every((r) => r !== null),
     hours: day ? current?.chart ?? null : undefined,
     siteHours: current?.siteHours ?? null,
     hoursPrev: previous?.chart ?? null,

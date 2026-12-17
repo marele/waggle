@@ -146,6 +146,8 @@ async function call(params, env, cfg, version, now) {
   } else {
     const raw = args.filters === undefined ? {} : args.filters;
     const limit = args.limit === undefined ? 20 : args.limit;
+    // The dashboard treats an empty query parameter as absent. Live promises an exact match.
+    if (object(raw) && Object.values(raw).includes("")) return toolError("Live filters need a value.");
     // One exact value per filter here: a comma or % in it is part of the value, not the console's list
     // syntax (shared/filters.js), so it is escaped before the shared parser splits on commas.
     const f = object(raw) && Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, MULTI.includes(k) && typeof v === "string" ? joinF([v]) : v]));

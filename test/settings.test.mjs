@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanSite, loadConfig, MAX_SITES } from "../shared/config.js";
 import { getSettings, saveSettings, _reset } from "../shared/settings.js";
-import { health, settingsGet, settingsPost } from "../console/src/settings.js";
+import { health, holds, settingsGet, settingsPost } from "../console/src/settings.js";
 import { sqlFor, usedParams } from "../console/src/query.js";
 
 import { fakeKV } from "./fake-kv.mjs";
@@ -28,6 +28,37 @@ test("settings: the seed until the first save, KV after; a KV hiccup keeps the l
   assert.deepEqual(c.sites, ["saved.com"]); assert.equal(c.stored, true);
   const broken = { SETTINGS: { get: async () => { throw new Error("kv down"); } } };
   assert.deepEqual((await getSettings(broken, seed, { fresh: true })).sites, ["saved.com"]);
+});
+
+test("a slow config or backup read cannot replace a newer save in the same isolate", async () => {
+  for (const key of ["config", "config:last"]) {
+    _reset();
+    const reading = Promise.withResolvers(), old = Promise.withResolvers();
+    const env = { SETTINGS: { ...fakeKV(), async get(k) {
+      if (k !== key) throw new Error("primary unavailable");
+      reading.resolve();
+      return old.promise;
+    } } };
+    const pending = getSettings(env, {});
+    await reading.promise;
+    const saved = await saveSettings(env, { sites: ["new.com"] });
+    old.resolve({ sites: ["old.com"] });
+    assert.deepEqual(await pending, saved, key);
+    assert.deepEqual(await getSettings(env, {}), saved, key);
+  }
+});
+
+test("adding a www site preserves the international hostname and checks the saved origin", async () => {
+  _reset();
+  const env = { SETTINGS: fakeKV() };
+  const add = (site) => settingsPost(U(), { op: "add", site }, env, GATE, "t", {});
+  const www = "https://WWW.Bücher.de./blog";
+  const [, first] = await add(www);
+  assert.deepEqual(first.settings.origins, { "xn--bcher-kva.de": "www.xn--bcher-kva.de" });
+  const [, second] = await add("bücher.de");
+  assert.deepEqual(second.settings.origins, {});
+  assert.equal(holds(second.settings, { op: "add", site: www }), false);
+  assert.equal(holds(first.settings, { op: "add", site: "bücher.de" }), false);
 });
 
 test("saving: one change at a time, applied to the current settings; bad input refused by name", async () => {
@@ -161,6 +192,8 @@ test("own visits: IPv6 by /64, mapped IPv4, keyed hash only with a secret", asyn
   assert.equal(ipKey("2a02:2f0e:1234:5678:aaaa:bbbb:cccc:dddd"), "2a02:2f0e:1234:5678::/64");
   assert.equal(ipKey("2a02:2f0e::1"), "2a02:2f0e:0:0::/64");
   assert.equal(ipKey("::ffff:81.2.3.4"), "81.2.3.4");
+  assert.equal(ipKey("::ffff:5102:304"), "81.2.3.4");
+  assert.equal(ipKey("0:0:0:0:0:FFFF:81.2.3.4"), "81.2.3.4");
   assert.equal(await meKey({}, "81.2.3.4"), null);
   const env = { ME_KEY: "k1", SETTINGS: fakeKV() };
   const a = await meKey(env, "2a02:2f0e:1234:5678::1"), b = await meKey(env, "2a02:2f0e:1234:5678::2");
@@ -340,4 +373,58 @@ test("salts: an isolate reads its cached salt again after an hour", async () => 
   down = true;
   assert.equal(await who(251), ""); // then KV down: the deleted salt doesn't come back from memory
   _resetSalts();
+});
+
+test("funnel labels and names compare the same after a second settings read", () => {
+  const sites = ["example.com"];
+  const funnel = { id: "buy", site: sites[0], count: "people", within: 7, name: "a".repeat(71) + " b",
+    steps: [{ kind: "page", key: "/" + "a".repeat(100) }, { kind: "event", key: "paid" }] };
+  const once = loadConfig({ sites, funnels: [funnel], name: "a".repeat(39) + " b" });
+  assert.equal(once.funnels.length, 1);
+  const twice = loadConfig(once);
+  assert.ok(holds(twice, { op: "funnel", funnel }));
+  assert.deepEqual(twice, once);
+});
+
+test("a slow backup write cannot put an older save back in memory", async () => {
+  _reset();
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const env = { SETTINGS: { async put(key, value) {
+    if (key === "config:last" && JSON.parse(value).name === "Old") { started.resolve(); await release.promise; }
+  } } };
+  const old = saveSettings(env, { name: "Old" });
+  await started.promise;
+  await saveSettings(env, { name: "New" });
+  release.resolve();
+  await old;
+  assert.equal((await getSettings(env, {})).name, "New");
+  _reset();
+});
+
+test("site origins survive setup inputs, normalization and reloading the saved seed", () => {
+  const cfg = loadConfig({ sites: ["https://www.bücher.de/page", "bücher.de", "example.com"], origins: { "example.com": "www.example.com" } });
+  assert.deepEqual(cfg.origins, { "xn--bcher-kva.de": "www.xn--bcher-kva.de", "example.com": "www.example.com" });
+  assert.deepEqual(loadConfig(cfg), cfg);
+});
+
+test("overlapping networks are each registered and duplicate opens share a write", async (t) => {
+  const { rememberMe, _resetMe } = await import("../shared/me.js");
+  _resetMe();
+  t.after(_resetMe);
+  const env = { ME_KEY: "test", SETTINGS: fakeKV() };
+  const writes = t.mock.method(env.SETTINGS, "put");
+  // Force all three callers to join the same initial read, regardless of crypto scheduling.
+  const gate = Promise.withResolvers();
+  let signed = 0;
+  const sign = crypto.subtle.sign.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, "sign", async (...args) => {
+    const sig = await sign(...args);
+    if (++signed === 3) gate.resolve();
+    await gate.promise;
+    return sig;
+  });
+  const result = await Promise.all(["192.0.2.1", "192.0.2.2", "192.0.2.2"].map((ip) => rememberMe(env, ip)));
+  assert.deepEqual(result, [true, true, true]);
+  assert.equal(Object.keys((await env.SETTINGS.get("me")).nets).length, 2);
+  assert.equal(writes.mock.callCount(), 1);
 });

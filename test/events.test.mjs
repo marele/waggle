@@ -124,6 +124,21 @@ test("visits restart at arrivals and never borrow a later visit’s steps", () =
   assert.deepEqual(funnelStats(data, funnel([a, b])).counts, [2, 2]);
 });
 
+test("page suggestions follow observed order even when the destination is busier", () => {
+  const data = funnelRows([
+    hit(d, 1, "a", page("/start")), hit(d, 2, "a", page("/end")),
+    hit(d, 3, "b", page("/end")), hit(d, 4, "c", b),
+  ], [], x, "2026-12-10");
+  assert.deepEqual(funnelSuggestions(data).map((s) => s.name), ["/start → /end"]);
+});
+
+test("tail median averages the two central conversion ages without expanding counts", () => {
+  const data = funnelRows([hit(d, 1, "a", a), hit(d, 2, "a", b)], [
+    { d, event: "paid", age: 1, n: 2 }, { d, event: "paid", age: 4, n: 2 },
+  ], x, "2026-12-10");
+  assert.equal(funnelStats(data, funnel([a, b, event("paid")], "people", 7)).tailMedian, 2.5);
+});
+
 test("dated tail uses all bridge people and excludes unfinished cohorts", () => {
   const later = "2026-12-07";
   const data = funnelRows([

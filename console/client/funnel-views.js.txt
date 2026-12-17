@@ -167,7 +167,8 @@ export function funnelViews(page, {
     const lastName = esc(lower(ending.name)), cutName = esc(lower(s[L].name));
     const conv = tail ? stats.converted : fRate(c[L], n0);
     const about = stats.approximate ? "about " : "";
-    const median = tail && !dirty && stats.tailMedian != null ? ` · median ${stats.tailMedian ? plural(stats.tailMedian, "day", "days") : "under a day"} to ${ending.kind === "event" && ending.key === "paid" ? "pay" : lastName}` : "";
+    const medianDays = !stats.tailMedian ? "under a day" : stats.tailMedian === 1 ? "1 day" : stats.tailMedian + " days";
+    const median = tail && !dirty && stats.tailMedian != null ? ` · median ${medianDays} to ${ending.kind === "event" && ending.key === "paid" ? "pay" : lastName}` : "";
     const was = dirty ? " · with these steps" : before ? `<span class="hide-s"> · ${fN(before.counts[L])} ${lastName} ${esc(fBefore(v))}</span>` : "";
     const group = filtered && esc(fDimension(filtered.dim, filtered.key));
     const head = filtered ? cohort ? `${group} · ${fPct(fRate(c[b], n0))} reached ${esc(lower(s[b].name))} <em>· ${fN(c[b])} of ${fN(n0)} · no split after ${esc(s[b].name)}</em>` :
@@ -180,7 +181,7 @@ export function funnelViews(page, {
       const delta = i && cv != null && pv != null ? `<span class="${cv >= pv ? "up" : "down"}">${cv >= pv ? "↑" : "↓"} from ${pv}%</span>` : "";
       const made = i && cv != null ? `<span class="pill mob${i === worst ? " worst" : ""}">${cv}% made it</span>` : "";
       const cvr = off ? '<span class="ns2">No split here</span>' : nod ? '<span class="ns">No start date yet</span>' : cohort && i === b ? `${made}<span class="bn">through this funnel · ${fN(allDays)} in all</span>` : made + delta;
-      const gap = !i || dirty ? "" : tail && i === b + 1 ? (stats.tailMedian == null ? "" : `median ${stats.tailMedian ? plural(stats.tailMedian, "day", "days") : "under a day"} after ${esc(lower(s[b].name))}`) :
+      const gap = !i || dirty ? "" : tail && i === b + 1 ? (stats.tailMedian == null ? "" : `median ${medianDays} after ${esc(lower(s[b].name))}`) :
         stats.gaps[i] != null ? fDuration(stats.gaps[i]) + " after the step before" : "";
       const p = share(stats, i), hatch = i ? share(stats, i - 1) : 0;
       const old = before && !tailStep ? Math.min(1, fRate(before.counts[i], before.counts[0]) || 0) : null;

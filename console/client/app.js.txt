@@ -1105,13 +1105,16 @@
   async function notesSave(body) {
     NGEN++;
     const list = NOTES?.list || [];
+    const tooOld = () => { showToast("err", "Couldn’t save the note", "Only the newest 300 notes are kept. Delete one first."); return false; };
     if (q.demo != null) { // the demo saves nothing: the change lives in this page only
       const t = body.t && new Date(body.t).toISOString(), text = body.text;
+      if (body.op === "add" && list.length >= 300 && t < list[299].t) return tooOld();
       NOTES.list = sortNotes(body.op === "del" ? list.filter((n) => n.id !== body.id) : body.op === "edit" ? list.map((n) => (n.id === body.id ? { id: n.id, t, text } : n)) : [{ id: "local-" + NGEN, t, text }, ...list]);
       return true;
     }
     try {
       const r = await api("/api/notes", { redirect: "follow", cache: "default", body });
+      if (r.status === 409) return tooOld();
       if (!r.ok) throw 0;
       const j = await r.json(); NGEN++;
       NOTES = { key: "", busy: false, list: Array.isArray(j.notes) ? j.notes : list, at: Date.now() };

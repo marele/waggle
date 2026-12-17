@@ -4,6 +4,7 @@
 // Custom Domain), the site's Content-Security-Policy lets the script load and its beacon through, and
 // the collector accepts a beacon from that site (a probe: checked like a page view, never stored).
 // Ends with `WAGGLE_VERIFY {json}` for agents. Exit 1 when any site isn't "ok".
+import { collectorCheck } from "./lib.mjs";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,24 +22,31 @@ const bases = [...new Set([state.collector, state.collectorDev, ...((state.colle
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 (Waggle verify)";
 const out = {};
 const scripts = {}; // origin → "ok" or what went wrong, fetched once each
-const w = await fetch(`${state.collector}/w.js`).catch(() => null);
-const live = !!(w && w.ok);
-if (!live) console.log(`✗ ${state.collector}/w.js didn’t load (${w ? w.status : "no answer"}). Run npm run deploy, then verify again.`);
+async function checkScript(origin) {
+  const r = await fetch(`${origin}/w.js`).catch(() => null);
+  if (!r) return "no answer";
+  const type = r.headers.get("content-type");
+  const check = collectorCheck(r.status, type);
+  return check === "type" ? type || "missing content type" : check === "ok" ? "ok" : String(r.status);
+}
+const main = scripts[state.collector] = await checkScript(state.collector);
+const live = main === "ok";
+if (!live) console.log(`✗ ${state.collector}/w.js didn’t load (${main}). Run npm run deploy, then verify again.`);
 // A real <script src=…> tag for this install's w.js, outside HTML comments.
 const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const tags = bases.map((b) => [b, new RegExp(`<script\\b(?:[^>]*\\s)?src\\s*=\\s*["']?(?:https:)?${esc(b.replace(/^https:/, ""))}/w\\.js(?:[?#][^"'\\s>]*)?["'\\s>]`, "i")]);
 for (const s of sites) {
   const url = /^https?:\/\//.test(s) ? s : `https://${s}/`;
   const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html" } }).catch(() => null);
-  if (!r) { out[s] = "unreachable"; console.log(`✗ ${s}: couldn’t open ${url}`); continue; }
-  const html = await r.text();
+  const html = r && await r.text().catch(() => null);
+  if (html == null) { out[s] = "unreachable"; console.log(`✗ ${s}: couldn’t open ${url}`); continue; }
   // The tag can be written any way (quotes, order, async/defer); the address is what matters.
   const bare = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<template\b[\s\S]*?<\/template>/gi, ""); // inert markup doesn't count
   const hit = tags.find(([, re]) => re.test(bare));
   if (!hit) { out[s] = "missing"; console.log(`✗ ${s}: no Waggle line on ${r.url} (deployed yet? cached?)`); continue; }
   const origin = new URL(hit[0]).origin;
   // The script from the address this site's tag names (a Custom Domain can differ from the main one).
-  if (!(origin in scripts)) { const g = await fetch(`${origin}/w.js`).catch(() => null); scripts[origin] = g ? (g.ok ? "ok" : String(g.status)) : "no answer"; }
+  scripts[origin] ??= await checkScript(origin);
   if (scripts[origin] !== "ok") { out[s] = "collector"; console.log(`✗ ${s}: the line is live, but ${origin}/w.js didn’t load (${scripts[origin]}). Check the collector’s address (Custom Domain, WAF rules), or run npm run deploy.`); continue; }
   // Content-Security-Policy, from the header and any <meta http-equiv>: the script needs script-src, its
   // beacon needs connect-src (a script that loads but can't send counts nothing).
