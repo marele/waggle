@@ -1,4 +1,11 @@
+# Local credentials, including per-environment overrides
+.env
+.env.*
 .dev.vars
+.dev.vars.*
+!.env.example
+!.dev.vars.example
+
 .waggle-state.json
 .wrangler/
 *.log
