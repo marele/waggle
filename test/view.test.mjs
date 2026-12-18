@@ -23,6 +23,14 @@ test("demo views run the real pipeline at 0 / 1 / 7 / 50 sites", async () => {
   assert.equal(day.hours.hours.length, 24);
 });
 
+test("demo traffic continues across the yearly cycle unless explicitly empty", async () => {
+  const now = new Date("2026-12-19T12:00:00Z");
+  const demo = async (extra) => (await view(new URL("https://x/api/view?demo=1&r=7d" + extra), {}, CFG, "t", now))[1];
+  const week = await demo("");
+  assert.ok(week.series.every((day) => day.views > 0));
+  assert.equal((await demo("&empty=1")).total.views, 0);
+});
+
 test("a failing source gives a 503 with the range still described", async () => {
   const [st, b] = await get("demo=7&fail=1");
   assert.equal(st, 503);
@@ -88,13 +96,21 @@ test("quiet sites use a fallback pages read and report its cost", async () => {
   assert.equal(meter.length, 8);
 });
 
+test("the comparison chart includes a quiet last hour after a 25-hour day", async () => {
+  const cfg = { ...CFG, timezone: "America/New_York" };
+  const [, day] = await view(new URL("https://x/api/view"), { DEMO: () => [] }, cfg, "t", new Date("2026-11-02T17:10:00Z"));
+  assert.equal(day.hoursPrev.now, 23);
+  assert.deepEqual(day.hoursPrev.hours[23], { views: 0, visits: 0 });
+  assert.equal(day.hours.hours[23], null);
+});
+
 test("one hourly result preserves separate charts and site series on a 25-hour day", async () => {
   const { shapeHourly } = await import("../console/src/query.js");
   const tz = "America/New_York";
   const previous = new Date("2026-11-01T04:00:00Z");
   const start = new Date("2026-11-02T05:00:00Z");
   const now = new Date("2026-11-02T17:10:00Z");
-  const yesterday = new Date(+previous + 86399e3); // same dashed-line boundary as before
+  const yesterday = new Date(+start - 1);
   const sites = Array.from({ length: 50 }, (_, i) => `s${i}.example.com`);
   const rows = Array.from({ length: 196 }, (_, i) => new Date(+previous + i * 900e3).toISOString())
     .flatMap((b) => sites.map((site) => ({ b, site, views: 1.8, visits: 1.1 })));

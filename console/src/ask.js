@@ -152,7 +152,7 @@ export async function askLookup(env, q, cfg, now = new Date(), o = {}) {
   const [rows, days] = await Promise.all([read(env, "askRows", { ...(day ? { start: day.start, end: day.end } : { start: d(30), end }), ...f }, tz), read(env, "askDays", { start: d(92), end, ...f }, tz)]);
   if (!rows || !days) return null;
   const tf = new Intl.DateTimeFormat("en-GB", { timeZone: tz, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const at = (t) => { const x = sqlTimestamp(t, true); return !x || isNaN(x) ? "?" : tf.format(x); };
+  const at = (t) => { const x = sqlTimestamp(t); return !x || isNaN(x) ? "?" : tf.format(x); };
   const filter = [sites.length && "site " + sites.join(" or "), refs.length && "source " + refs.join(" or "), paths.length && "page " + paths.join(" or ")].filter(Boolean).join("; ");
   // Sampling, per period: the 92-day totals, and the days the rows below come from.
   // day.end is exclusive: for “yesterday” it is today's first instant, and today is not among the rows.

@@ -50,7 +50,7 @@ function slot(site, rank, t, loc, quiet) {
   const r = rng(site + "|" + Math.floor(t / 900e3))();
   const day = Math.floor(t / 864e5);
   const mood = 0.8 + rng(site + "|d" + day)() * 0.4; // some days are better than others
-  const trend = 1 + ((day % 365) - 300) * 0.004; // slowly growing, so changes aren't flat
+  const trend = 1 + 0.25 * Math.cos(2 * Math.PI * day / 365); // seasonal variation, 75–125% all year
   const v = base * HOUR[loc.h] * WEEK[loc.w] * mood * trend * (0.6 + r * 0.8) / 4;
   return Math.max(0, Math.round(v));
 }

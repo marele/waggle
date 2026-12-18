@@ -224,7 +224,6 @@ Edge cases we know about and chose not to engineer around:
 - **Two setups at once in one folder.** Setup takes a lock, but two runs started in the same instant in the same folder can still both get through. Run one at a time.
 - **A Worker swapped during uninstall.** Uninstall checks each Worker is the one this folder deployed, then deletes it. If someone replaces it in the moment between that check and the delete, the replacement goes.
 - **Sites with a `strict-dynamic` Content-Security-Policy.** Whether the script line runs there depends on the page’s own loader, which `npm run verify` can’t see. Verify says so; open the site and check Live for the page view.
-- **Clock changes at odd hours.** Where a timezone skips a time that isn’t on the hour (Auckland-style changes), the comparison with the same time yesterday can be off by an hour on that one day.
 - **Many sites.** Each site gets its own daily series, so at around 100 sites the Home screen reads more rows and loads more slowly.
 
 ## Roadmap
