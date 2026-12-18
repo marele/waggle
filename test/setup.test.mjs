@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accessChange, accountConfig, adoptApproved, ambientToken, collectorCheck, collectorUrl, ensureSeed, foreign, onlyLockfile, pickAccount, releaseLock, renderCollector, resKey, saltRead, sameWorker, scanOf, takeLock, tokenFrom, uninstallPlan } from "../scripts/lib.mjs";
+import { accessChange, accountConfig, adoptApproved, ambientToken, collectorCheck, collectorUrl, ensureSeed, foreign, officialRemote, onlyLockfile, pickAccount, releaseLock, renderCollector, resKey, saltRead, sameWorker, scanOf, takeLock, tokenFrom, uninstallPlan } from "../scripts/lib.mjs";
 import { flooded, floodKey } from "../shared/flood.js";
 import { cleanPath, cleanRef } from "../shared/clean.js";
 import { sampled, shapeRange, sqlFor } from "../console/src/query.js";
@@ -191,13 +191,21 @@ test("one setup run per checkout: a lock file, stale locks taken over", () => {
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test("update: an npm-rewritten lockfile alone is restored, anything else stops", () => {
-  assert.equal(onlyLockfile(" M package-lock.json\n"), true);
-  assert.equal(onlyLockfile("M  package-lock.json"), true);
-  assert.equal(onlyLockfile("MM package-lock.json\r\n"), true);
-  assert.equal(onlyLockfile(" M package-lock.json\n M scripts/setup.mjs\n"), false);
-  assert.equal(onlyLockfile(" M package.json"), false);
-  assert.equal(onlyLockfile(""), false);
+test("update checks origin and stops before touching any tracked edits or a failed status", () => {
+  const src = readFileSync(new URL("../scripts/setup.mjs", import.meta.url), "utf8");
+  const run = new Function("spawnSync", "onlyLockfile", "officialRemote", "step", "existsSync", "join", "ROOT", "die",
+    src.slice(src.indexOf("function update()"), src.indexOf("async function uninstall()")) + "update()");
+  for (const status of [" M package-lock.json", "M  package-lock.json", "MM package-lock.json", " M package.json", null, "fork"]) {
+    const calls = [];
+    const git = (_, args) => {
+      calls.push(args[0]);
+      if (args[0] === "remote") return { status: 0, stdout: status === "fork" ? "fork" : "git@github.com:marele/waggle.git" };
+      return { status: status === null ? 1 : 0, stdout: status || "" };
+    };
+    assert.throws(() => run(git, onlyLockfile, officialRemote, () => {}, () => true, () => "", ".", (s) => { throw Error(s); }),
+      status === "fork" ? /origin/ : status === null ? /git status/ : /stash/);
+    assert.deepEqual(calls, status === "fork" ? ["remote"] : ["remote", "status"]);
+  }
 });
 
 test("collector address: a Custom Domain and workers.dev off survive a redeploy", () => {

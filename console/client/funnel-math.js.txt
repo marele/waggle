@@ -135,10 +135,11 @@ function period(data, funnel, span, days, bridge, filter) {
       }
       counts[i] = seen;
       if (seen && i === length - 1) {
-        let n = 0;
+        let n = 0, lower;
         for (const [age, count] of [...ages].sort(([a], [b]) => a - b)) {
           n += count;
-          if (n >= seen / 2) { tailMedian = age; break; }
+          if (n >= seen / 2) lower ??= age;
+          if (n > seen / 2) { tailMedian = (lower + age) / 2; break; }
         }
       }
     }
@@ -206,13 +207,16 @@ export function funnelSuggestions(data) {
   const signup = events.find((s) => s.key === "signup"), paid = events.find((s) => s.key === "paid");
   if (signup && paid) shells.push([signup, paid]);
   for (const e of events) for (const p of pages) shells.push([p, e]);
-  if (pages.length > 1) shells.push(pages.slice(0, 2));
+  const n = (steps) => funnelStats(data, shell(steps)).counts[1];
+  if (pages.length > 1) {
+    const [from, to] = pages;
+    shells.push(n([to, from]) > n([from, to]) ? [to, from] : [from, to]);
+  }
   // The two busiest events, in the order people did them: their totals (and, on a tie, their names) don't say which came first.
   // Only events seen per person can show that order; a dated event (counted per day, data.tail) is not linked to
   // anyone, so its cohort count could read as more than 100% and the pair keeps its plain order.
   const [a, b] = events;
   if (b && !shells.some((s) => [a, b].includes(s[0]) && [a, b].includes(s[1]))) {
-    const n = (steps) => funnelStats(data, shell(steps)).counts[1];
     // dated by funnelStats' own rule (any tail row, any day), so the two orders are scored alike
     const linked = ![a, b].some((s) => data.tail.some((r) => r.event === s.key));
     shells.push(linked && n([b, a]) > n([a, b]) ? [b, a] : [a, b]);

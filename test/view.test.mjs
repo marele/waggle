@@ -217,3 +217,41 @@ test("the Visits header says exact or a sample only when the sampling read answe
   assert.equal(vExact({ by: [] }), "exact, "); // a funnel selection carries no flag unless sampled
   assert.equal(vExact({ sampled: undefined, by: null }), ""); // the by-site read failed: was “exact”
 });
+
+test("a failed top page lookup for a quieter site prevents caching a partial view", async () => {
+  let pages = 0;
+  const [, b] = await get("", { DEMO(name) {
+    if (name === "daily") return [{ site: CFG.sites[1], d: "2026-12-02", views: 1, visits: 1, people: 1 }];
+    if (name === "pages" && ++pages === 2) return null;
+    return [];
+  } });
+  assert.equal(pages, 2);
+  assert.equal(b.complete, false);
+  assert.equal(b.total.views, 1);
+});
+
+test("demo Live respects the requested page size including the extra row for MCP", async () => {
+  for (const visitLimit of [2, 51]) {
+    const [, b] = await view(new URL("https://x/api/view?demo=7&v=visits&r=7d"), {}, CFG, "t", NOW, { visitLimit });
+    assert.equal(b.visits.rows.length, visitLimit);
+    assert.equal(b.visits.more, true);
+  }
+});
+
+test("invalid Live filters and impossible UTC cursors stop before any query", async () => {
+  for (const input of ["fr=utm:", "until=2026-02-30T00:00:00Z", "since=2026-03-01T24:00:00Z", "until=invalid"]) {
+    const [status, data] = await get("v=visits&page=1&" + input, { DEMO: () => assert.fail("unexpected read") });
+    assert.equal(status, 400, input);
+    assert.equal(data.reads, 0);
+  }
+});
+
+test("malformed analytics rows fail instead of turning missing metrics into zeros", async () => {
+  const { SHAPE } = await import("../console/src/query.js");
+  const row = { site: CFG.sites[0], d: "2026-12-01", views: 27, visits: "0", people: 0 };
+  assert.ok(SHAPE.daily(row));
+  for (const visits of [undefined, null, "", " ", false, -1, "oops"]) assert.equal(SHAPE.daily({ ...row, visits }), false);
+  assert.equal(SHAPE.totals({ ...row, people: null }), false);
+  assert.equal(SHAPE.visits({ site: row.site, t: "invalid" }), false);
+  assert.ok(SHAPE.visits({ site: row.site, t: 1796073600 }));
+});

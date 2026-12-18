@@ -4,7 +4,7 @@
 //   POST /api/settings  → save sites, timezone and name (same checks as setup)
 //   GET  /api/health    → snippet seen per site, reads used, settings store, sign-in (2 reads)
 import { dayOf, siteFor, startOfDate, validTz } from "../../shared/clean.js";
-import { ASK_CAP, MAX_SITES, cleanSite, loadConfig, validSite } from "../../shared/config.js";
+import { ASK_CAP, MAX_SITES, cleanSite, countableSite, loadConfig, siteAddress, validSite } from "../../shared/config.js";
 import { funnelConfig, MAX_FUNNELS } from "../../shared/funnel-config.js";
 import { SEARCH_LIMIT, searchReady } from "./search.js";
 import { askToday } from "./ask.js";
@@ -55,12 +55,12 @@ export function applyPatch(cur, body) {
   let under = "";
   if (body.op === "add" || body.op === "remove") {
     if (typeof body.site !== "string" || body.site.length > 300) return { error: [400, { error: "sites", bad: [String(body.site ?? "").slice(0, 60)] }] };
-    const site = cleanSite(body.site);
+    const { site, origin } = siteAddress(body.site);
     if (!validSite(site)) return { error: [400, { error: "sites", bad: [body.site.slice(0, 60)] }] };
     if (body.op === "add") {
+      if (!countableSite(site)) return { error: [400, { error: "ignored", why: "Waggle ignores this host. Use a public production address instead." }] };
       if (!next.sites.includes(site)) { if (next.sites.length >= MAX_SITES) return { error: [400, { error: "too-many", max: MAX_SITES }] }; next.sites.push(site); }
-      const typed = String(body.site).trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/[/?#:].*$/, "").replace(/\.$/, "");
-      if (typed === "www." + site) next.origins[site] = typed; else delete next.origins[site];
+      if (origin) next.origins[site] = origin; else delete next.origins[site];
     } else {
       next.sites = next.sites.filter((x) => x !== site);
       delete next.origins[site];
@@ -70,6 +70,8 @@ export function applyPatch(cur, body) {
   } else if (body.op === "funnel") {
     const f = funnelConfig(body.funnel, next.sites);
     if (!f) return { error: [400, { error: "funnel", why: "Give the funnel a name and at least two different steps." }] };
+    if (f.steps[0].kind === "event" && f.steps[0].key === "paid")
+      return { error: [400, { error: "funnel", why: "Start with a page or browser event. Paid has no visitor to follow." }] };
     const i = next.funnels.findIndex((x) => x.id === f.id);
     if (i >= 0) next.funnels[i] = f;
     else if (next.funnels.length < MAX_FUNNELS) next.funnels.push(f);
@@ -88,7 +90,10 @@ export function applyPatch(cur, body) {
 }
 // Does `cfg` carry this patch? (the re-check after the write)
 export function holds(cfg, body) {
-  if (body.op === "add") return cfg.sites.includes(cleanSite(body.site));
+  if (body.op === "add") {
+    const { site, origin } = siteAddress(body.site);
+    return cfg.sites.includes(site) && cfg.origins?.[site] === origin;
+  }
   if (body.op === "remove") return !cfg.sites.includes(cleanSite(body.site));
   if (body.op === "funnel") return JSON.stringify(cfg.funnels.find((f) => f.id === body.funnel.id)) === JSON.stringify(funnelConfig(body.funnel, cfg.sites));
   const c = loadConfig({ name: body.name, timezone: body.timezone }); // compare as stored (name trimmed and cleaned)

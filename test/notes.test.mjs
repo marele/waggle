@@ -42,6 +42,10 @@ test("notes: limits on text, time, op, id and count", async () => {
   assert.deepEqual(await notesPost(U(), [], env, NOW), [400, { error: "body" }]);
   const full = { SETTINGS: fakeKV() };
   full.SETTINGS.m.set("notes", JSON.stringify(Array.from({ length: NOTES_MAX }, (_, i) => ({ id: "n" + i, t: new Date(NOW.getTime() - (i + 1) * 60e3).toISOString(), text: "n" + i }))));
+  const before = full.SETTINGS.m.get("notes");
+  const old = { op: "add", text: "too old", t: new Date(NOW.getTime() - 864e5).toISOString() };
+  assert.deepEqual(await notesPost(U(), old, full, NOW), [409, { error: "limit" }]);
+  assert.equal(full.SETTINGS.m.get("notes"), before);
   const [, c] = await notesPost(U(), { op: "add", text: "new", t: NOW.toISOString() }, full, NOW);
   assert.equal(c.notes.length, NOTES_MAX); assert.equal(c.notes[0].text, "new"); assert.equal(c.notes.at(-1).id, "n" + (NOTES_MAX - 2));
 });
@@ -79,4 +83,12 @@ test("notes route: same origin JSON only; demo reads generated notes and saves n
   assert.equal(ds, 200); assert.deepEqual(db.notes, demoNotes(NOW));
   assert.ok(db.notes.every((n) => Date.parse(n.t) <= NOW.getTime() && n.text.length <= 80));
   assert.ok(db.notes.some((n) => n.t.slice(0, 10) === NOW.toISOString().slice(0, 10)), "one demo note today");
+});
+
+test("notes reject impossible dates and keep valid ISO offsets", async () => {
+  const env = { SETTINGS: fakeKV() };
+  const add = (t) => notesPost(U(), { op: "add", text: "Launch", t }, env, NOW);
+  assert.equal((await add("2026-02-30T12:00:00Z"))[0], 400);
+  assert.equal(env.SETTINGS.m.size, 0);
+  assert.equal((await add("2026-02-28T12:00:00+02:00"))[1].notes[0].t, "2026-02-28T10:00:00.000Z");
 });

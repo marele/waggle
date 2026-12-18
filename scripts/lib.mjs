@@ -78,7 +78,7 @@ export function releaseLock(path, pid = process.pid) {
 }
 function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } }
 
-// `git status --porcelain` → only package-lock.json changed (npm rewrote it): safe to restore and pull.
+// `git status --porcelain` → only package-lock.json changed (including staged edits).
 export const onlyLockfile = (porcelain) => { const l = String(porcelain || "").split(/\r?\n/).filter((x) => x.trim()); return l.length > 0 && l.every((x) => /^ ?M\s+package-lock\.json$/.test(x.trim()) || /^.M package-lock\.json$/.test(x)); };
 
 // ── Ownership ────────────────────────────────────────────────────────────────────────────────────

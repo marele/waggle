@@ -151,3 +151,28 @@ test("setup rejects every Wrangler dotenv file and the API endpoint override bef
   }
   assert.equal(existsSync(f.calls), false);
 });
+
+test("verify checks the script once and continues past an interrupted site response", async () => {
+  const src = readFileSync(new URL("../scripts/verify.mjs", import.meta.url), "utf8");
+  const lib = await import("../scripts/lib.mjs");
+  const run = new Function("state", "sites", "fetch", "console", ...Object.keys(lib),
+    "return (async () => {" + src.slice(src.indexOf("const bases ="), src.lastIndexOf("process.exit(")) + "return out; })()");
+  const collector = "https://collector.example";
+  for (const type of ["text/html", "application/javascript"]) {
+    let scripts = 0;
+    const fake = async (url) => {
+      if (url === collector + "/w.js") { scripts++; return new Response("body", { headers: { "content-type": type } }); }
+      if (url === collector + "/v") return new Response(null, { headers: { "x-waggle-probe": "ok" } });
+      if (url === "https://broken.example/") return { text: async () => { throw Error("interrupted"); } };
+      if (url === "https://wrong.example/") return new Response(`<script src="${collector}/W.JS"></script>`);
+      if (url === "https://inert.example/") return new Response(`<script src="${collector}/w.js" type="application/json"></script>`);
+      return new Response(`<SCRIPT defer SRC="//COLLECTOR.example/w.js?v=1"></SCRIPT>`);
+    };
+    const out = await run({ collector }, ["broken.example", "ok.example", "wrong.example", "inert.example"], fake, { log() {} }, ...Object.values(lib));
+    assert.equal(out["broken.example"], "unreachable");
+    assert.equal(out["wrong.example"], "missing");
+    assert.equal(out["inert.example"], "missing");
+    assert.equal(out["ok.example"], type === "text/html" ? "collector" : "ok");
+    assert.equal(scripts, 1);
+  }
+});

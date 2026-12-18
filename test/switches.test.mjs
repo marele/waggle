@@ -108,3 +108,12 @@ test("console JSON POST guard preserves rejection order, body caps and route-spe
   assert.deepEqual(await postBody(req("bad"), origin, 10), { body: null });
   assert.deepEqual(await postBody(req("{}", { "content-type": "text/plain" }), origin, 10, { json: false }), { body: {} });
 });
+
+test("Search Console advances the cached window at Pacific midnight", async () => {
+  const request = url("/api/search?site=blog.example.com");
+  const midnight = Date.parse("2026-12-04T08:00:00Z");
+  const fake = async (address) => address.includes("oauth2.googleapis.com")
+    ? Response.json({ access_token: "fixture-access", expires_in: 3600 }) : Response.json({ rows: [] });
+  assert.equal((await search(request, envKeys, enabled, midnight - 1, fake))[1].to, "2026-12-01");
+  assert.equal((await search(request, envKeys, enabled, midnight, fake))[1].to, "2026-12-02");
+});

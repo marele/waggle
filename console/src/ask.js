@@ -5,7 +5,7 @@
 // model's numbers. Off by default (Settings). Plain JS with no asset imports, so the Worker, the local
 // preview server and the tests run the same code.
 //   POST /api/ask  { q, ctx, h: [{ r: "u"|"a", t }] }  →  { answer, next, card } or { error }
-import { dayOf, startOfDate } from "../../shared/clean.js";
+import { bareHost, dayOf, startOfDate } from "../../shared/clean.js";
 import { sqlTimestamp } from "./time.js";
 import { addDays, short } from "../../shared/range.js";
 import { ASK_CAP } from "../../shared/config.js";
@@ -119,9 +119,13 @@ export function askDay(q, tz, now = new Date()) {
 // whole, so its path never becomes a page of the site on screen.
 // The host must be one of ours exactly (www. aside), never a fuzzy name match (notbeta.com is not beta.com),
 // and only the path is kept: ?next=/signup is not a second page.
-const pasted = (text, all) => String(text).replace(/(^|\s)https?:\/\/([^\s/?#]+)([^\s?#]*)\S*/gi, (m, gap, host, path) => {
-  const h = host.toLowerCase().replace(/^www\./, "").replace(/:\d+$/, ""), site = (all || []).find((x) => String(x).toLowerCase() === h);
-  return gap + (site ? site + path : "");
+const pasted = (text, all) => String(text).replace(/(^|\s)(https?:\/\/\S+)/gi, (_, gap, address) => {
+  try {
+    const url = new URL(address.replace(/[.,!;:)\]}]+$/, ""));
+    const site = bareHost(url.hostname);
+    if ((all || []).includes(site)) return gap + site + " " + url.pathname;
+  } catch {} // Ignore malformed addresses as a whole, including their path.
+  return gap;
 });
 export function askScope(text, all, seen) { const t = pasted(text, all); return { sites: matchSites(t, all), paths: askPaths(t), refs: seen ? askRefs(t, seen) : [] }; }
 const scoped = (x) => !!(x.sites.length || x.paths.length || x.refs.length);

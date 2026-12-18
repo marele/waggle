@@ -2,7 +2,7 @@ import { eventName } from "./events.js";
 
 export const MAX_FUNNELS = 30;
 export const MAX_STEPS = 10;
-const label = (s, max) => typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max) : "";
+const label = (s, max) => typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max).trimEnd() : "";
 export const stepId = ({ kind, key }) => kind + ":" + key;
 
 export function funnelConfig(raw, sites) {
@@ -20,7 +20,7 @@ export function funnelConfig(raw, sites) {
     const id = stepId(step);
     if (seen.has(id)) return null;
     seen.add(id);
-    steps.push({ kind, key, name: label(step.name, 72) || key });
+    steps.push({ kind, key, name: label(step.name, 72) || label(key, 72) });
   }
   const colour = Number.isInteger(raw.colour) && raw.colour >= 0 && raw.colour < 8 ? raw.colour : 0;
   return { id: raw.id, name, site: raw.site, colour, within: raw.within, count: raw.count, steps };

@@ -98,6 +98,24 @@ const hit = (day, offset, person, step, extra = {}) => ({
 const a = page("/pricing"), b = event("signup"), c = event("checkout");
 const d = "2026-12-02";
 
+
+test("anonymous browser events flag incomplete funnels without attributing them to a visitor", () => {
+  const raw = [hit(d, 1, "a", a), hit(d, 2, "", b, { device: "desktop" })];
+  const data = funnelRows(raw, [], x, "2026-12-10");
+  const stats = funnelStats(data, funnel([a, b]));
+  assert.deepEqual(stats.counts, [1, 0]);
+  assert.equal(stats.approximate, true);
+  assert.equal(funnelRows([{ d, t: 1, event: "paid" }], [], x, "2026-12-10").unlinked, false);
+});
+
+test("a server payment can finish a funnel but cannot start it", async () => {
+  const { applyPatch } = await import("../console/src/settings.js");
+  const site = "example.com";
+  const save = (steps) => applyPatch({ sites: [site] }, { op: "funnel", funnel: { ...funnel(steps), id: "buy", site, name: "Buy" } });
+  assert.equal(save([event("paid"), a]).error[0], 400);
+  assert.equal(save([a, event("paid")]).next.funnels.length, 1);
+});
+
 test("ordered steps choose the first later match within the same day", () => {
   const data = funnelRows([
     hit(d, 1, "a", c), hit(d, 2, "a", a, { visit: "1" }), hit(d, 3, "a", b), hit(d, 6, "a", c),
@@ -122,6 +140,21 @@ test("visits restart at arrivals and never borrow a later visit’s steps", () =
   ], [], x, "2026-12-10");
   assert.deepEqual(funnelStats(data, funnel([a, b], "visits")).counts, [2, 1]);
   assert.deepEqual(funnelStats(data, funnel([a, b])).counts, [2, 2]);
+});
+
+test("page suggestions follow observed order even when the destination is busier", () => {
+  const data = funnelRows([
+    hit(d, 1, "a", page("/start")), hit(d, 2, "a", page("/end")),
+    hit(d, 3, "b", page("/end")), hit(d, 4, "c", b),
+  ], [], x, "2026-12-10");
+  assert.deepEqual(funnelSuggestions(data).map((s) => s.name), ["/start → /end"]);
+});
+
+test("tail median averages the two central conversion ages without expanding counts", () => {
+  const data = funnelRows([hit(d, 1, "a", a), hit(d, 2, "a", b)], [
+    { d, event: "paid", age: 1, n: 2 }, { d, event: "paid", age: 4, n: 2 },
+  ], x, "2026-12-10");
+  assert.equal(funnelStats(data, funnel([a, b, event("paid")], "people", 7)).tailMedian, 2.5);
 });
 
 test("dated tail uses all bridge people and excludes unfinished cohorts", () => {
@@ -277,7 +310,7 @@ test("collector writes a browser signup and a keyed dated payment that appear in
   const cfg = loadConfig(seed);
   const SQL = { query: async ({ query }) => {
     if (query.includes("double3 AS age")) return [{ event: paid.blobs[11], currency: paid.blobs[14], age: paid.doubles[2], n: 1, d: paid.blobs[15] }];
-    return [{ t: signup.doubles[3], received: signup.doubles[3], path: signup.blobs[1], event: signup.blobs[11], person: signup.blobs[7], d: start }];
+    return [{ n: 1, t: signup.doubles[3], received: signup.doubles[3], path: signup.blobs[1], event: signup.blobs[11], person: signup.blobs[7], d: start }];
   } };
   const [, result] = await view(new URL("https://console.example/?v=funnels&r=7d"), { SQL }, cfg, "test", later);
   assert.equal(funnelSuggestions(result.funnel)[0].name, "signup → paid");

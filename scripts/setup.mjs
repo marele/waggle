@@ -44,6 +44,7 @@ const { emit: pageEmit, lockDown, newRun, onAnswer, openInBrowser, pageStart } =
 const { KVS, PRIVATE, WORKERS, replaceFile, accessChange, officialRemote, accountConfig, adoptApproved, ambientToken, collectorCheck, collectorUrl, ensureSeed, foreign, onlyLockfile, pickAccount, releaseLock, renderCollector, resKey, resLabel, saltRead, sameWorker, scanOf, takeLock, tokenFrom, uninstallPlan, workerId } = await import("./lib.mjs");
 const { dayOf, validTz } = await import("../shared/clean.js");
 const { cleanSite, validSite } = await import("../shared/config.js");
+const { countableSite, loadConfig } = await import("../shared/config.js");
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const STATE = join(ROOT, ".waggle-state.json");
@@ -329,6 +330,11 @@ async function zones() {
 }
 
 // waggle.config.json uses the Workers’ validators: IDNs become punycode (bücher.de → xn--bcher-kva.de).
+function readSeed() {
+  const raw = readJSON(CONFIG, null);
+  return { ...checkSeed(raw), origins: loadConfig(raw).origins };
+}
+
 function checkSeed(c) {
   if (!c || typeof c !== "object") die("waggle.config.json isn’t valid JSON. Fix it or delete it, then run setup again.");
   const sites = [...new Set((Array.isArray(c.sites) ? c.sites : []).map(cleanSite).filter(Boolean))];
@@ -348,7 +354,7 @@ async function settings() {
     return stored;
   }
   if (existsSync(CONFIG)) {
-    const c = checkSeed(readJSON(CONFIG, null));
+    const c = readSeed();
     done(`using waggle.config.json: ${(c.sites || []).join(", ") || "no sites yet"}`);
     kvPutConfig(c);
     return c;
@@ -375,11 +381,15 @@ async function settings() {
     note("No domains on this account yet. That’s fine: add sites later in Settings.");
     sites = (await ask("Any sites to count now? Addresses like blog.example.com, or Enter to skip", { kind: "sites", options: [] })).split(/[\s,]+/);
   }
+  const supplied = sites;
   sites = [...new Set(sites.map(cleanSite).filter(Boolean))];
   const bad = sites.filter((h) => !validSite(h));
   if (bad.length) warn(`Skipped (not a web address): ${bad.join(", ")}`);
   sites = sites.filter(validSite);
-  if (sites.length > 100) { warn(`Waggle counts up to 100 sites; keeping the first 100 of ${sites.length}.`); sites = sites.slice(0, 100); }
+  const ignored = sites.filter((s) => !countableSite(s));
+  if (ignored.length) flagWarn(`Skipped hosts the collector ignores (use a public production host): ${ignored.join(", ")}.`);
+  sites = sites.filter(countableSite);
+  if (sites.length > 100) { flagWarn(`Waggle counts up to 100 sites; keeping the first 100 of ${sites.length}.`); sites = sites.slice(0, 100); }
   let tz = "";
   if (AGENT) {
     tz = flag("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -391,7 +401,8 @@ async function settings() {
     warn("That isn’t a timezone name. Use one like Europe/London or America/New_York.");
   }
   const name = AGENT ? (flag("name") || "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 60) : await ask("Your name, for the greeting (optional)");
-  const c = { name, timezone: tz, sites };
+  const { origins } = loadConfig({ sites: supplied.filter((s) => sites.includes(cleanSite(s))) });
+  const c = { name, timezone: tz, sites, origins };
   writeFileSync(CONFIG, JSON.stringify(c, null, 2) + "\n", PRIVATE);
   kvPutConfig(c);
   done("saved. Change these any time in the console: Settings.");
@@ -738,16 +749,14 @@ async function checkLive() {
 function update() {
   step("Get the latest Waggle");
   if (!existsSync(join(ROOT, ".git"))) die("This folder isn’t a git clone. Download the latest Waggle, copy .waggle-state.json and waggle.config.json into it, then run npm run deploy.");
-  const dirty = spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: ROOT, encoding: "utf8" });
-  if (dirty.stdout && onlyLockfile(dirty.stdout)) {
-    // npm rewrote package-lock.json (an `npm install` instead of `npm ci`): put it back, then pull.
-    spawnSync("git", ["checkout", "--", "package-lock.json"], { cwd: ROOT, stdio: "ignore" });
-    note("put package-lock.json back as released (npm had rewritten it)");
-  } else if (dirty.stdout && dirty.stdout.trim()) die("You have local changes to Waggle’s files. Commit or stash them, then run npm run update again.");
   const git = (args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
   const origin = git(["remote", "get-url", "origin"]);
   if (origin.error) die(`Couldn’t start git: ${origin.error.message}`);
-  if (!officialRemote(origin.stdout)) die("This folder’s git origin isn’t github.com/marele/waggle, so its updates can’t be trusted. Nothing was changed.");
+  if (origin.status !== 0 || !officialRemote(origin.stdout)) die("This folder’s git origin isn’t github.com/marele/waggle, so its updates can’t be trusted. Nothing was changed.");
+  const dirty = git(["status", "--porcelain", "--untracked-files=no"]);
+  if (dirty.status !== 0) die("Couldn’t check for local changes. Run git status before updating.");
+  if (onlyLockfile(dirty.stdout)) die("Local changes to package-lock.json need to be committed or stashed before updating.");
+  if (dirty.stdout.trim()) die("You have local changes to Waggle’s files. Commit or stash them, then run npm run update again.");
   const before = readJSON(join(ROOT, "package.json"), {}).version;
   // Pull Waggle's own main explicitly (never whatever upstream the branch tracks).
   const pull = spawnSync("git", ["pull", "--ff-only", "origin", "main"], { cwd: ROOT, stdio: "inherit" });
@@ -853,7 +862,7 @@ const donePayload = (sites) => ({ console: state.console, collector: state.colle
     if (!state.saltKv) die("Run npm run setup first.");
     kv(); // installs from before Settings get their settings store here
     let stored = kvGet("config");
-    if (!stored && existsSync(CONFIG)) { stored = checkSeed(readJSON(CONFIG, null)); kvPutConfig(stored); done("moved waggle.config.json into Settings"); }
+    if (!stored && existsSync(CONFIG)) { stored = readSeed(); kvPutConfig(stored); done("moved waggle.config.json into Settings"); }
     await deploy(stored);
     await checkLive();
     say(`\n${GREEN(B("✓ Deployed"))}${state.console ? "  " + LINK(state.console) : ""}`);

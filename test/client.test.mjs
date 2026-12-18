@@ -88,3 +88,53 @@ test("Home says “1 day”, not “1 days”, on the 1st of a running month", (
   assert.equal(say(cap, 1), "in 1 day, counted daily");
   assert.equal(say(cap, 17), "in 17 days, counted daily");
 });
+
+test("a Settings save requires a real settings response before replacing the form", async () => {
+  const script = span("async function saveSet(", "return ok;") + "\n}\nsaveSet";
+  for (const [response, expected] of [[new Response("<html>Sign in</html>"), false], [Response.json({}), false],
+    [Response.json({ settings: { sites: [] } }), true]]) {
+    const old = { settings: { sites: ["original.com"] } };
+    const state = { SETBUSY: false, SET: old, SETMSG: null, q: { v: "settings" }, paintSettings() {}, cache: new Map(),
+      DQ: () => "", lastFull: 1, HL: null, HLAT: 0, HLGEN: 0, api: async () => response };
+    const save = runInNewContext(script, state);
+    const ok = await save({ op: "prefs", name: "Ada" }, "prefs");
+    assert.equal(ok, expected);
+    if (ok) assert.deepEqual(state.SET.settings.sites, []);
+    else { assert.equal(state.SET, old); assert.equal(state.SETMSG.bad, true); }
+  }
+});
+
+test("cached dashboards and Search Console roll over on their respective local dates", async () => {
+  const before = Date.parse("2026-03-08T07:59:55Z");
+  let now = before, requests = 0;
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const fresh = runInNewContext(line("const sameDay = ") + "\n" + span("const fresh = (e)", "Date.now() - e.at < FULL_EVERY") + "\nfresh", { Date: Clock, FULL_EVERY: 600000 });
+  const entry = { at: before, v: { at: new Date(before).toISOString(), timezone: "America/Los_Angeles", range: { includesNow: true } } };
+  const host = { dataset: { site: "a.example" }, isConnected: false };
+  const search = runInNewContext(span("const searchResults =", "sizes(host, false);") + "\n}\nloadSearch", {
+    Date: Clock, $: () => host, DQ: () => "", board: () => "", q: {}, qs: () => "", AbortSignal,
+    api: async () => { requests++; return Response.json({ rows: [] }); },
+  });
+  assert.equal(fresh(entry), true);
+  await search("a.example", []);
+  await search("a.example", []);
+  assert.equal(requests, 1);
+  now += 10000;
+  assert.equal(fresh(entry), false);
+  assert.equal(fresh({ ...entry, v: { ...entry.v, timezone: "UTC" } }), true);
+  await search("a.example", []);
+  assert.equal(requests, 2);
+});
+
+test("note times follow the shared clock-change rules", async () => {
+  const { atLocal } = await import("../shared/clean.js");
+  const code = src.slice(src.indexOf("const nTz ="), src.indexOf("const sortNotes =")) + "nParse";
+  for (const [timezone, day, hour] of [["America/New_York", "2026-03-08", 2], ["Europe/Bucharest", "2026-10-25", 3],
+    ["Europe/London", "2026-10-25", 1], ["Asia/Kathmandu", "2026-12-01", 8]]) {
+    const parse = runInNewContext(code, { last: { timezone } });
+    assert.equal(+parse(day + "T0" + hour + ":30"), +atLocal(day, hour, 30, 0, timezone));
+  }
+});
