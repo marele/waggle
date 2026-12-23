@@ -145,7 +145,7 @@ export function demoReader({ sites, tz, now = new Date(), waiting = [], quiet = 
     if (name === "reads") return [{ today: 214, hour: 9 }];
     if (name === "latest") return out(newestN(p, only, () => true, 12).sort(newest).slice(0, 12));
     const keep = matches(p);
-    if (name === "visits") { const n = (p.off | 0) + 50; return out(newestN(p, only, keep, n).sort(newest).slice(p.off | 0, n)); }
+    if (name === "visits") { const n = (p.off | 0) + (p.limit ?? 50); return out(newestN(p, only, keep, n).sort(newest).slice(p.off | 0, n)); }
     if (name === "visitsBy") return group(ev(), (e) => e.site + "|" + e.country, (e) => ({ site: e.site, country: e.country, visits: 0, views: 0 }), (x, e) => { x.views++; if (isVisit(e)) x.visits++; }, keep);
     if (name.startsWith("vals_")) {
       const dim = name.slice(5);

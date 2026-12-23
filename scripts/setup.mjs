@@ -365,6 +365,11 @@ async function zones() {
 }
 
 // waggle.config.json uses the Workers’ validators: IDNs become punycode (bücher.de → xn--bcher-kva.de).
+function readSeed() {
+  const raw = readJSON(CONFIG, null);
+  return { ...checkSeed(raw), origins: loadConfig(raw).origins };
+}
+
 function checkSeed(c) {
   if (!c || typeof c !== "object") die("waggle.config.json isn’t valid JSON. Fix it or delete it, then run setup again.");
   const sites = [...new Set((Array.isArray(c.sites) ? c.sites : []).map(cleanSite).filter(Boolean))];
@@ -394,7 +399,7 @@ async function settings() {
     return stored;
   }
   if (existsSync(CONFIG)) {
-    const c = checkSeed(readJSON(CONFIG, null));
+    const c = readSeed();
     done(`using waggle.config.json: ${(c.sites || []).join(", ") || "no sites yet"}`);
     await kvPutConfig(c);
     return c;
@@ -423,11 +428,12 @@ async function settings() {
     const a = await ask("Any sites to count now? Addresses like blog.example.com, or Enter to skip", { kind: "sites", options: [] });
     sites = a.trim().toLowerCase() === "none" ? [] : a.split(/[\s,]+/); // as at the prompt above, and --sites=none
   }
+  const { origins } = loadConfig({ sites });
   sites = [...new Set(sites.map(cleanSite).filter(Boolean))];
   const bad = sites.filter((h) => !validSite(h));
   if (bad.length) flagWarn(`Skipped (not a web address): ${bad.join(", ")}`);
   sites = sites.filter(validSite);
-  if (sites.length > 100) { warn(`Waggle counts up to 100 sites; keeping the first 100 of ${sites.length}.`); sites = sites.slice(0, 100); }
+  if (sites.length > 100) { flagWarn(`Waggle counts up to 100 sites; keeping the first 100 of ${sites.length}.`); sites = sites.slice(0, 100); }
   let tz = "";
   if (AGENT) {
     tz = flag("timezone") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -439,7 +445,7 @@ async function settings() {
     warn("That isn’t a timezone name. Use one like Europe/London or America/New_York.");
   }
   const name = AGENT ? (flag("name") || "").replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 60) : await ask("Your name, for the greeting (optional)");
-  const c = { name, timezone: tz, sites };
+  const c = { name, timezone: tz, sites, origins };
   writeFileSync(CONFIG, JSON.stringify(c, null, 2) + "\n", PRIVATE);
   await kvPutConfig(c);
   done("saved. Change these any time in the console: Settings.");
@@ -932,7 +938,7 @@ const donePayload = (sites) => ({ console: state.console, collector: state.colle
     if (!state.saltKv) die("Run npm run setup first.");
     await kv(); // installs from before Settings get their settings store here
     let stored = await kvGet("config");
-    if (!stored && existsSync(CONFIG)) { stored = checkSeed(readJSON(CONFIG, null)); await kvPutConfig(stored); done("moved waggle.config.json into Settings"); }
+    if (!stored && existsSync(CONFIG)) { stored = readSeed(); await kvPutConfig(stored); done("moved waggle.config.json into Settings"); }
     await deploy(stored);
     await checkLive();
     delete state.warnings; save(); // they reach the person below

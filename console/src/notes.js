@@ -52,6 +52,7 @@ export async function notesPost(url, b, env, now = new Date()) {
   else {
     if (b.op === "edit") { if (!list.some((n) => n.id === note.id)) return [404, { error: "gone" }]; list = list.filter((n) => n.id !== note.id); }
     list = [note, ...list].sort((a, c) => (a.t < c.t ? 1 : a.t > c.t ? -1 : 0)).slice(0, NOTES_MAX);
+    if (!list.includes(note)) return [409, { error: "limit" }];
   }
   try { await env.SETTINGS.put(NOTES_KEY, JSON.stringify(list)); } catch { return [503, { error: "write" }]; }
   return [200, { notes: list }];

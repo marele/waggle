@@ -42,6 +42,10 @@ test("notes: limits on text, time, op, id and count", async () => {
   assert.deepEqual(await notesPost(U(), [], env, NOW), [400, { error: "body" }]);
   const full = { SETTINGS: fakeKV() };
   full.SETTINGS.m.set("notes", JSON.stringify(Array.from({ length: NOTES_MAX }, (_, i) => ({ id: "n" + i, t: new Date(NOW.getTime() - (i + 1) * 60e3).toISOString(), text: "n" + i }))));
+  const before = full.SETTINGS.m.get("notes");
+  const old = { op: "add", text: "too old", t: new Date(NOW.getTime() - 864e5).toISOString() };
+  assert.deepEqual(await notesPost(U(), old, full, NOW), [409, { error: "limit" }]);
+  assert.equal(full.SETTINGS.m.get("notes"), before);
   const [, c] = await notesPost(U(), { op: "add", text: "new", t: NOW.toISOString() }, full, NOW);
   assert.equal(c.notes.length, NOTES_MAX); assert.equal(c.notes[0].text, "new"); assert.equal(c.notes.at(-1).id, "n" + (NOTES_MAX - 2));
 });

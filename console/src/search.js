@@ -34,14 +34,14 @@ export async function search(url, env, cfg, now = Date.now(), send = fetch) {
   if (!cfg.sites.includes(site)) return [404, { error: "site" }];
   const origin = cfg.origins?.[site] || site;
   const children = cfg.sites.filter((s) => s.endsWith("." + site)).sort();
-  const cacheKey = [site, origin, ...children].join(",");
+  const today = dayOf(now, "America/Los_Angeles");
+  const cacheKey = [today, site, origin, ...children].join(",");
   const cached = results.get(cacheKey);
   if (cached && now < cached.until) return [200, cached.data];
   try {
     const token = await gscToken(env, now, send);
     if (!token) return [502, { error: "google-sign-in" }];
     // Search Console reports calendar dates in Pacific time. Leave the two most recent days out.
-    const today = dayOf(now, "America/Los_Angeles");
     const startDate = addDays(today, -29), endDate = addDays(today, -2);
     const filters = children.map((child) => ({
       dimension: "page", operator: "excludingRegex",

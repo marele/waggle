@@ -186,6 +186,8 @@ test("MCP rejects malformed, oversized and unsupported requests before making re
     ["top", { site: "outside.example.com", by: "pages" }],
     ["live", { filters: { fs: "outside.example.com" } }],
     ["live", { filters: { fc: "bad" } }],
+    ["live", { filters: { fs: "" } }],
+    ["live", { filters: { fp: "" } }],
     ["live", { limit: 51 }],
     ["sites", null],
   ]) assert.equal((await call(env, name, args)).isError, true);
