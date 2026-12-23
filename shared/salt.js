@@ -1,5 +1,6 @@
 // The daily salt behind the people hash (collector), kept apart so tests can run it without a Worker.
 import { dayOf } from "./clean.js";
+import { addDays } from "./range.js";
 
 // Salts have ONE writer: the hourly cron (and setup's first seed). A beacon only ever reads one, so
 // two edges can never mint different salts for the same day and split one person in two. A missing
@@ -13,6 +14,12 @@ const PENDING = new Map(); // day → in-flight KV read
 const MISS = new Map(); // day → until when a missing salt isn't asked for again (one KV read a minute, not one per view)
 const freshSalt = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 export const SALT_TTL = 49 * 3600;
+
+// Setup and the hourly job need the next local date even on 23- and 25-hour days.
+export function saltKeys(tz, now = Date.now()) {
+  const today = dayOf(now, tz);
+  return ["salt:" + today, "salt:" + addDays(today, 1)];
+}
 
 async function salt(env, day, now = Date.now()) {
   const c = SALTS.get(day);
@@ -67,8 +74,7 @@ async function keepToday(env, tz, now) {
 export async function ensureSalts(env, tz, now = Date.now()) {
   const made = [];
   try { await keepToday(env, tz, now); } catch {}
-  for (const t of [now, now + 86400e3]) {
-    const k = "salt:" + dayOf(new Date(t), tz);
+  for (const k of saltKeys(tz, now)) {
     let has;
     try { has = await env.SALT.get(k); } catch { continue; }
     if (has) continue;

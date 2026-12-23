@@ -125,6 +125,15 @@ test("collector outage path: the last good copy is kept for as long as KV is dow
   assert.equal(n, 1);
 });
 
+test("salts cover today and tomorrow across both clock changes", async () => {
+  const { ensureSalts } = await import("../shared/salt.js");
+  const seed = (now) => ensureSalts({ SALT: fakeKV({ json: false }) }, "Europe/London", Date.parse(now));
+  // At 23:07 before the spring change, 24 hours ahead is already Monday.
+  assert.deepEqual(await seed("2026-03-28T23:07:00Z"), ["salt:2026-03-28", "salt:2026-03-29"]);
+  // At 00:07 on the autumn Sunday, 24 hours ahead is still Sunday.
+  assert.deepEqual(await seed("2026-10-24T23:07:00Z"), ["salt:2026-10-25", "salt:2026-10-26"]);
+});
+
 test("salts: one writer (the cron); a beacon never mints one; missing vs outage told apart", async () => {
   const { ensureSalts, person, _resetSalts } = await import("../shared/salt.js");
   _resetSalts();
