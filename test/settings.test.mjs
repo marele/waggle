@@ -437,3 +437,49 @@ test("overlapping networks are each registered and duplicate opens share a write
   assert.equal(Object.keys((await env.SETTINGS.get("me")).nets).length, 2);
   assert.equal(writes.mock.callCount(), 1);
 });
+
+test("an older cache fill cannot undo a successful fresh settings read", async () => {
+  _reset();
+  const slow = Promise.withResolvers();
+  let calls = 0;
+  const env = { SETTINGS: { get: async () => ++calls === 1 ? slow.promise : { name: "New" } } };
+  const pending = getSettings(env, {});
+  await getSettings(env, {}, { fresh: true });
+  slow.resolve({ name: "Old" });
+  assert.equal((await pending).name, "New");
+  assert.equal((await getSettings(env, {})).name, "New");
+  _reset();
+});
+
+test("a fresh network listing started before Forget cannot restore forgotten networks", async (t) => {
+  const { _resetMe, meKey, isMine, myNetworks, forgetOthers } = await import("../shared/me.js");
+  _resetMe(); t.after(_resetMe);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const env = { ME_KEY: "test", SETTINGS: fakeKV() };
+  const mine = "192.0.2.1", other = "192.0.2.2";
+  const old = { nets: { [await meKey(env, mine)]: Date.now() + 864e5, [await meKey(env, other)]: Date.now() + 864e5 } };
+  await env.SETTINGS.put("me", JSON.stringify(old));
+  let first = true;
+  const get = env.SETTINGS.get;
+  env.SETTINGS.get = async (...args) => {
+    if (!first) return get(...args);
+    first = false; started.resolve();
+    return release.promise;
+  };
+  const pending = myNetworks(env, mine);
+  await started.promise;
+  await forgetOthers(env, mine);
+  release.resolve(old);
+  assert.equal((await pending).nets.length, 1);
+  assert.equal(await isMine(env, other), false);
+  assert.equal(await isMine(env, mine), true);
+});
+
+test("new sites must be countable, but previously saved ignored hosts can be removed", async () => {
+  const { applyPatch } = await import("../console/src/settings.js");
+  for (const site of ["branch.project.pages.dev", "printer.local", "waggle-collector.test.workers.dev"]) {
+    assert.equal(applyPatch(loadConfig({}), { op: "add", site }).error[0], 400);
+    assert.deepEqual(applyPatch(loadConfig({ sites: [site] }), { op: "remove", site }).next.sites, []);
+  }
+  assert.deepEqual(applyPatch(loadConfig({}), { op: "add", site: "project.pages.dev" }).next.sites, ["project.pages.dev"]);
+});

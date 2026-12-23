@@ -33,6 +33,17 @@ const main = scripts[state.collector] = await checkScript(state.collector);
 const live = main === "ok";
 if (!live) console.log(`✗ ${state.collector}/w.js didn’t load (${main}). Run npm run deploy, then verify again.`);
 // A real <script src=…> tag for this install's w.js, outside HTML comments.
+function activeScript(attrs, page) {
+  const fields = {};
+  for (const [, name, quoted, single, plain] of attrs.matchAll(/(?:^|\s)([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))
+    fields[name.toLowerCase()] ??= (quoted ?? single ?? plain).trim();
+  // Data blocks never run. Other types count: optimizers and consent tools rewrite them and run the tag later.
+  if (!fields.src || /json\b|^importmap$|^speculationrules$|template|^text\/html\b/i.test(fields.type || "")) return "";
+  try {
+    const url = new URL(fields.src, page);
+    return url.pathname === "/w.js" ? `<script src="${url.origin}/w.js">` : "";
+  } catch { return ""; }
+}
 const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const tags = bases.map((b) => [b, new RegExp(`<script\\b(?:[^>]*\\s)?src\\s*=\\s*["']?(?:https:)?${esc(b.replace(/^https:/, ""))}/w\\.js(?:[?#][^"'\\s>]*)?["'\\s>]`, "i")]);
 for (const s of sites) {
@@ -41,7 +52,8 @@ for (const s of sites) {
   const html = r && await r.text().catch(() => null);
   if (html == null) { out[s] = "unreachable"; console.log(`✗ ${s}: couldn’t open ${url}`); continue; }
   // The tag can be written any way (quotes, order, async/defer); the address is what matters.
-  const bare = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<template\b[\s\S]*?<\/template>/gi, ""); // inert markup doesn't count
+  const bare = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<template\b[\s\S]*?<\/template>/gi, "")
+    .replace(/<script\s+([^>]*)>/gi, (_, attrs) => activeScript(attrs, r.url || url));
   const hit = tags.find(([, re]) => re.test(bare));
   if (!hit && !r.ok) { out[s] = "unreachable"; console.log(`✗ ${s}: ${r.url || url} answered ${r.status}, so its page couldn’t be read (a bot rule, a challenge or an error page?)`); continue; }
   if (!hit) { out[s] = "missing"; console.log(`✗ ${s}: no Waggle line on ${r.url} (deployed yet? cached?)`); continue; }

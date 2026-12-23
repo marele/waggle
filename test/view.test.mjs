@@ -253,3 +253,21 @@ test("demo Live respects the requested page size including the extra row for MCP
     assert.equal(b.visits.more, true);
   }
 });
+
+test("invalid Live filters and impossible UTC cursors stop before any query", async () => {
+  for (const input of ["fr=utm:", "until=2026-02-30T00:00:00Z", "since=2026-03-01T24:00:00Z", "until=invalid"]) {
+    const [status, data] = await get("v=visits&page=1&" + input, { DEMO: () => assert.fail("unexpected read") });
+    assert.equal(status, 400, input);
+    assert.equal(data.reads, 0);
+  }
+});
+
+test("malformed analytics rows fail instead of turning missing metrics into zeros", async () => {
+  const { SHAPE } = await import("../console/src/query.js");
+  const row = { site: CFG.sites[0], d: "2026-12-01", views: 27, visits: "0", people: 0 };
+  assert.ok(SHAPE.daily(row));
+  for (const visits of [undefined, null, "", " ", false, -1, "oops"]) assert.equal(SHAPE.daily({ ...row, visits }), false);
+  assert.equal(SHAPE.totals({ ...row, people: null }), false);
+  assert.equal(SHAPE.visits({ site: row.site, t: "invalid" }), false);
+  assert.ok(SHAPE.visits({ site: row.site, t: 1796073600 }));
+});

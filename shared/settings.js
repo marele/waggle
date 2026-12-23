@@ -20,7 +20,8 @@ export const BACKUP_KEY = "config:last";
 export const COLLECTOR_TTL = 300e3;
 const TTL = 60e3;
 let C = null, GOOD = 0, RETRY = 0, PENDING = null; // C = last value read from KV (or KV said “no key”), GOOD = when
-let SAVES = 0; // A read started before a local save must not put the old settings back.
+// Only the latest successful read or save may update this isolate’s cache.
+let sequence = 0, applied = 0;
 
 async function fetchKv(env, fresh) {
   if (!env.SETTINGS) return { raw: null, missing: true };
@@ -36,24 +37,24 @@ export async function getSettings(env, seed, { fresh = false, strict = false, no
   if (!fresh && !strict && C && now - GOOD < ttl) return C;
   if (!fresh && !strict && now < RETRY) return outage(); // KV failed a moment ago: don't hammer it
   if (!fresh && !strict && PENDING) return PENDING; // one KV read per isolate at a time
-  const saves = SAVES;
+  const id = ++sequence;
   const run = (async () => {
     try {
       const { raw, missing } = await fetchKv(env, fresh || strict);
-      if (saves !== SAVES) return C;
+      if (id < applied) return C;
       C = { ...loadConfig(missing ? seed : raw), stored: !missing };
-      GOOD = now; RETRY = 0;
+      applied = id; GOOD = now; RETRY = 0;
       return C;
     } catch (e) {
       if (strict) throw e;
-      if (saves !== SAVES) return C;
+      if (id < applied) return C;
       RETRY = now + 30e3;
       if (!C && env.SETTINGS) { // cold: no good copy in this isolate yet
         try {
           const b = await env.SETTINGS.get(BACKUP_KEY, { type: "json", cacheTtl: 300 });
           if (!C && b) C = { ...loadConfig(b), stored: true };
         } catch {}
-        if (saves !== SAVES) return C;
+        if (id < applied) return C;
       }
       return outage();
     }
@@ -70,10 +71,10 @@ export async function saveSettings(env, next, now = Date.now()) {
   await env.SETTINGS.put(SETTINGS_KEY, text);
   const saved = { ...c, stored: true };
   C = saved;
-  SAVES++;
+  applied = ++sequence;
   GOOD = now; RETRY = 0;
   try { await env.SETTINGS.put(BACKUP_KEY, text); } catch {} // the outage copy; the save itself already landed
   return saved;
 }
 
-export const _reset = () => { C = null; GOOD = 0; RETRY = 0; PENDING = null; SAVES = 0; }; // tests
+export const _reset = () => { C = null; GOOD = 0; RETRY = 0; PENDING = null; sequence = applied = 0; }; // tests

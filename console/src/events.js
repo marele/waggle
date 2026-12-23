@@ -29,7 +29,7 @@ export function funnelRows(rows, tail, x, today) {
       const key = r.d + ":" + r.person;
       if (!groups.has(key)) groups.set(key, groups.size);
       group = groups.get(key);
-    } else if (!r.event) unlinked = true;
+    } else if (!r.event || r.device || r.browser) unlinked = true; // browser events have client metadata, server events do not
     output.push({ time, day: r.d, path: r.path || "", event: r.event, group, n: +r.n || 1, visit: r.visit === "1",
       country: r.country || "", device: r.device || "", browser: r.browser || "", ref: r.ref || "", utm: r.utm || "", money: currencyCode(r.currency) });
   }

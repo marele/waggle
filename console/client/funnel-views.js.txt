@@ -468,6 +468,10 @@ export function funnelViews(page, {
     if (!draft || fSaving || JSON.stringify(draft) === cleanDraft) return;
     if (draft.steps.length < 2) { showToast("err", "A funnel needs two steps", "Add another step, then save."); return; }
     if (!draft.name.trim()) { showToast("err", "Give this funnel a name", "Enter a name and try again."); return; }
+    if (draft.steps[0].kind === "event" && draft.steps[0].key === "paid") {
+      showToast("err", "Paid can’t be the first step", "Start with a page or browser event, then add the payment.");
+      return;
+    }
     const f = structuredClone(draft);
     const sourceView = page.last;
     const mode = reqMode(page.query);

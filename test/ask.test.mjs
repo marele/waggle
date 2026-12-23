@@ -12,6 +12,13 @@ const url = (q = "") => new URL("https://waggle.test/api/ask" + q);
 import { fakeKV } from "./fake-kv.mjs";
 const kv = () => fakeKV({ json: false });
 
+test("Ask handles Unicode hosts and trailing punctuation in pasted URLs", () => {
+  const site = "xn--bcher-kva.de";
+  assert.deepEqual(askScope("See https://www.bücher.de/pricing.", [site]), { sites: [site], paths: ["/pricing"], refs: [] });
+  assert.deepEqual(askScope("See https://example.com.", ["example.com"]).sites, ["example.com"]);
+  assert.deepEqual(askScope("See https://example.com/index.html?next=/a", ["example.com"]).paths, ["/index.html"]);
+});
+
 test("CARD and NEXT lines are parsed out of the prose", () => {
   const r = parseAnswer("**42** visits today, most on blog.example.com.\nCARD: sources blog.example.com 2026-11-30\nNEXT: Where did they come from? | “How about yesterday?”", SITES);
   assert.equal(r.answer, "**42** visits today, most on blog.example.com.");

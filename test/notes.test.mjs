@@ -84,3 +84,11 @@ test("notes route: same origin JSON only; demo reads generated notes and saves n
   assert.ok(db.notes.every((n) => Date.parse(n.t) <= NOW.getTime() && n.text.length <= 80));
   assert.ok(db.notes.some((n) => n.t.slice(0, 10) === NOW.toISOString().slice(0, 10)), "one demo note today");
 });
+
+test("notes reject impossible dates and keep valid ISO offsets", async () => {
+  const env = { SETTINGS: fakeKV() };
+  const add = (t) => notesPost(U(), { op: "add", text: "Launch", t }, env, NOW);
+  assert.equal((await add("2026-02-30T12:00:00Z"))[0], 400);
+  assert.equal(env.SETTINGS.m.size, 0);
+  assert.equal((await add("2026-02-28T12:00:00+02:00"))[1].notes[0].t, "2026-02-28T10:00:00.000Z");
+});

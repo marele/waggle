@@ -1,6 +1,6 @@
 // Settings → a checked config object. Used by both Workers (KV first, waggle.config.json as the
 // seed), by setup and by the console's Settings screen, so every door applies the same rules.
-import { bareHost, validTz } from "./clean.js";
+import { bareHost, neverCount, siteFor, validTz } from "./clean.js";
 
 import { funnelList } from "./funnel-config.js";
 
@@ -8,6 +8,9 @@ export const MAX_SITES = 100;
 export const ASK_CAP = 100; // Ask: questions a day, unless the settings say otherwise (1–1000)
 // A hostname in its ASCII form; internationalised TLDs are punycode too (xn--p1ai).
 export const validSite = (h) => /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(h);
+
+// Enforce collector eligibility on addition only. Existing entries must stay removable.
+export const countableSite = (site) => validSite(site) && !neverCount(site) && siteFor(site, [site]) === site;
 
 // "https://www.Example.com/blog?x" → "example.com"; "bücher.de" → "xn--bcher-kva.de" (the form browsers
 // send and Cloudflare lists zones in). Anything URL can't read as a host is left as typed, to be refused.

@@ -2,6 +2,7 @@
 // KV SETTINGS key "notes" = [{ id, t, text }], newest first, at most 300. No Analytics reads.
 // A missing key is an empty list; a failed read or a value that isn't a list is an error, and a
 // write never replaces notes it couldn't read.
+import { validInstant } from "../../shared/range.js";
 import { postBody } from "./body.js";
 
 export const NOTES_KEY = "notes", NOTES_MAX = 300, NOTE_LEN = 80;
@@ -42,7 +43,7 @@ export async function notesPost(url, b, env, now = new Date()) {
   let note = null;
   if (b.op !== "del") {
     const text = String(b.text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, NOTE_LEN);
-    const t = typeof b.t === "string" ? Date.parse(b.t) : NaN;
+    const t = validInstant(b.t, true) ? Date.parse(b.t) : NaN;
     if (!text || !Number.isFinite(t) || Math.abs(t - now.getTime()) > 400 * DAY) return [400, { error: "input" }];
     note = { id: b.op === "edit" ? b.id : crypto.randomUUID().slice(0, 8), t: new Date(t).toISOString(), text };
   }

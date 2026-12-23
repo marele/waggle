@@ -3,6 +3,7 @@ import { FILTERS, FMAX, splitF } from "../../shared/filters.js";
 // Every read goes through here. Values travel only as bound parameters, never inside the SQL text,
 // and identifiers come from the fixed schema, so nothing a visitor sent can change a query.
 import { DATASET, blob } from "../../shared/schema.js";
+import { isDate } from "../../shared/range.js";
 import { validTz } from "../../shared/clean.js";
 
 const TABLE = `events.analyticsEngine.${DATASET}`;
@@ -39,7 +40,7 @@ const FCHECK = {
   fp: (v) => v.startsWith("/"),
   fc: (v) => /^[A-Z]{2}$/.test(v), // XX = unknown
   fd: (v) => /^(desktop|mobile|tablet|unknown)$/.test(v),
-  fr: (v) => v === "(direct)" || /^(utm:)?[^\s'"<>]{1,253}$/.test(v),
+  fr: (v) => v !== "utm:" && /^(utm:)?[^\s'"<>]{1,253}$/.test(v),
 };
 export function parseFilters(q, sites) {
   const f = {};
@@ -276,27 +277,32 @@ LIMIT 12`,
 };
 
 // Shape checks per query: a reply that doesn't look like its query is a read error, never zeros.
+const metric = (v) => (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) && Number.isFinite(+v) && +v >= 0;
+const time = (v) => (typeof v === "string" || typeof v === "number") && Number.isFinite(ts(v)?.getTime());
+const traffic = (x) => metric(x.visits) && metric(x.views);
+const totals = (x) => typeof x.site === "string" && traffic(x) && metric(x.people);
+const timed = (x) => time(x.t) && typeof x.site === "string";
 export const SHAPE = {
-  funnelRows: (x) => (x.t ?? x.timestamp) != null && typeof x.d === "string" && typeof x.event === "string",
-  funnelTail: (x) => typeof x.d === "string" && typeof x.event === "string" && Number.isFinite(+x.n) && Number.isFinite(+x.age),
-  daily: (x) => typeof x.site === "string" && /^\d{4}-\d{2}-\d{2}$/.test(String(x.d)) && Number.isFinite(+x.views),
-  totals: (x) => typeof x.site === "string" && Number.isFinite(+x.views),
-  hours: (x) => x.b != null && Number.isFinite(+x.views),
-  pages: (x) => typeof x.site === "string" && Number.isFinite(+x.views),
-  sources: (x) => typeof x.kind === "string" && Number.isFinite(+x.visits),
-  utmSources: (x) => typeof x.src === "string" && Number.isFinite(+x.visits),
-  countries: (x) => Number.isFinite(+x.visits),
-  devices: (x) => Number.isFinite(+x.visits),
-  latest: (x) => x.t != null && typeof x.site === "string",
-  seen: (x) => typeof x.site === "string" && x.last != null && Number.isFinite(+x.views),
-  askRefs: (x) => typeof x.r === "string" && Number.isFinite(+x.views),
-  askRows: (x) => x.t != null && typeof x.site === "string",
-  askDays: (x) => /^\d{4}-\d{2}-\d{2}$/.test(String(x.d)) && Number.isFinite(+x.views),
-  reads: (x) => Number.isFinite(+x.today),
-  writes: (x) => Number.isFinite(+x.hits),
-  visits: (x) => x.t != null && typeof x.site === "string",
-  visitsBy: (x) => typeof x.site === "string" && Number.isFinite(+x.views),
-  ...Object.fromEntries(["fs", "fp", "fr", "fc", "fd", "fk"].map((k) => ["vals_" + k, (x) => Number.isFinite(+x.views)])),
+  funnelRows: (x) => time(x.t ?? x.timestamp) && isDate(x.d) && typeof x.event === "string" && metric(x.n),
+  funnelTail: (x) => isDate(x.d) && typeof x.event === "string" && metric(x.n) && metric(x.age),
+  daily: (x) => totals(x) && isDate(x.d) && (x.last == null || time(x.last)),
+  totals,
+  hours: (x) => time(x.b) && traffic(x),
+  pages: (x) => typeof x.site === "string" && metric(x.views),
+  sources: (x) => typeof x.kind === "string" && metric(x.visits),
+  utmSources: (x) => typeof x.src === "string" && metric(x.visits),
+  countries: (x) => metric(x.visits),
+  devices: (x) => metric(x.visits),
+  latest: timed,
+  seen: (x) => typeof x.site === "string" && time(x.last) && metric(x.views) && metric(x.today),
+  askRefs: (x) => typeof x.r === "string" && metric(x.views),
+  askRows: timed,
+  askDays: (x) => isDate(x.d) && traffic(x),
+  reads: (x) => metric(x.today) && metric(x.hour),
+  writes: (x) => metric(x.hits),
+  visits: timed,
+  visitsBy: (x) => typeof x.site === "string" && traffic(x),
+  ...Object.fromEntries(FILTERS.map((k) => ["vals_" + k, traffic])),
 };
 
 const iso = (v) => { const t = ts(v); return t && !isNaN(t) ? t.toISOString() : null; };

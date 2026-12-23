@@ -123,3 +123,9 @@ export function delta(cur, prev) {
   if (!Number.isFinite(cur) || !Number.isFinite(prev) || prev <= 0) return null;
   return Math.round(((cur - prev) / prev) * 100);
 }
+
+// Live uses UTC cursors. Notes may also carry an explicit offset.
+export function validInstant(value, allowOffset = false) {
+  return typeof value === "string" && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(value)
+    && (allowOffset || value.endsWith("Z")) && isDate(value.slice(0, 10)) && Number.isFinite(Date.parse(value));
+}

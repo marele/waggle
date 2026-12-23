@@ -4,7 +4,7 @@
 //   POST /api/settings  → save sites, timezone and name (same checks as setup)
 //   GET  /api/health    → snippet seen per site, reads used, settings store, sign-in (2 reads)
 import { dayOf, siteFor, startOfDate, validTz } from "../../shared/clean.js";
-import { ASK_CAP, MAX_SITES, cleanSite, loadConfig, siteAddress, validSite } from "../../shared/config.js";
+import { ASK_CAP, MAX_SITES, cleanSite, countableSite, loadConfig, siteAddress, validSite } from "../../shared/config.js";
 import { funnelConfig, MAX_FUNNELS } from "../../shared/funnel-config.js";
 import { SEARCH_LIMIT, searchReady } from "./search.js";
 import { askToday } from "./ask.js";
@@ -58,6 +58,7 @@ export function applyPatch(cur, body) {
     const { site, origin } = siteAddress(body.site);
     if (!validSite(site)) return { error: [400, { error: "sites", bad: [body.site.slice(0, 60)] }] };
     if (body.op === "add") {
+      if (!countableSite(site)) return { error: [400, { error: "ignored", why: "Waggle ignores this host. Use a public production address instead." }] };
       if (!next.sites.includes(site)) { if (next.sites.length >= MAX_SITES) return { error: [400, { error: "too-many", max: MAX_SITES }] }; next.sites.push(site); }
       if (origin) next.origins[site] = origin; else delete next.origins[site];
     } else {
@@ -69,6 +70,8 @@ export function applyPatch(cur, body) {
   } else if (body.op === "funnel") {
     const f = funnelConfig(body.funnel, next.sites);
     if (!f) return { error: [400, { error: "funnel", why: "Give the funnel a name and at least two different steps." }] };
+    if (f.steps[0].kind === "event" && f.steps[0].key === "paid")
+      return { error: [400, { error: "funnel", why: "Start with a page or browser event. Paid has no visitor to follow." }] };
     const i = next.funnels.findIndex((x) => x.id === f.id);
     if (i >= 0) next.funnels[i] = f;
     else if (next.funnels.length < MAX_FUNNELS) next.funnels.push(f);

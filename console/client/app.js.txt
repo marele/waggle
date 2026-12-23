@@ -641,7 +641,8 @@
   async function loadSearch(site, sites) {
     const host = $("#search-board");
     if (!host || host.dataset.site !== site) return;
-    const key = [site, DQ(), ...sites].join("|");
+    const pacificDay = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+    const key = [site, pacificDay, DQ(), ...sites].join("|");
     let result = searchResults.get(key);
     if (!result || result.until <= Date.now()) {
       host.innerHTML = board("Search queries", "Google", '<p class="empty">Loading…</p>');
@@ -1129,7 +1130,10 @@
     const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(v || ""); if (!m) return new Date(NaN);
     const wall = Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]);
     const off = (t) => { const w = nLocal(new Date(t)).split(/[-T:]/).map(Number); return Date.UTC(w[0], w[1] - 1, w[2], w[3], w[4]) - Math.floor(t / 6e4) * 6e4; };
-    let t = wall - off(wall); t = wall - off(t); return new Date(t);
+    // Match atLocal: use the earlier occurrence of a repeated hour, move skipped times forward.
+    const before = wall - off(wall - 864e5), after = wall - off(wall + 864e5);
+    if (before === after || nLocal(new Date(before)) === v) return new Date(before);
+    return new Date(nLocal(new Date(after)) === v ? after : before);
   };
   const sortNotes = (l) => l.sort((a, b) => (a.t < b.t ? 1 : a.t > b.t ? -1 : 0)).slice(0, 300);
   async function notesSave(body) {
@@ -1452,9 +1456,9 @@
 
   // Reuse recent reads. Dated funnel events can arrive after the selected range ends.
   const cache = new Map(); // query string → { v, at }
-  const fresh = (e) => e && ("funnel" in e.v
-    ? sameDay(e.v) && Date.now() - e.at < FULL_EVERY
-    : !e.v.range.includesNow || Date.now() - e.at < FULL_EVERY);
+  // Relative labels and navigation change at midnight even for finished ranges.
+  const fresh = (e) => e && sameDay(e.v) &&
+    (!("funnel" in e.v) && !e.v.range.includesNow || Date.now() - e.at < FULL_EVERY);
 
   const NOF = { fs: "", fp: "", fr: "", fc: "", fd: "", fk: "" };
   const funnelScope = new Map();
@@ -1812,12 +1816,14 @@
     let ok = false;
     try {
       const r = await api("/api/settings" + DQ(), { redirect: "follow", cache: "default", body: change });
-      const j = await r.json().catch(() => ({}));
-      if (r.ok) { SET = j; ok = true; SETMSG = { where, text: where === "ask" ? (change.ask ? "Saved. Ask AI is on: press ⌘K or the Ask button beside the dock." : "Saved. Ask AI is off.") : (["prefs", "mcp", "searchConsole"].includes(where)) ? "Saved." : change.op === "remove" ? (j.under ? `Removed. Its visits now count under ${j.under}.` : "Removed. It stops counting within about six minutes.") : "Saved. Counting starts within about six minutes." }; cache.clear(); if (change.op === "add" || change.op === "remove" || change.timezone != null) { try { localStorage.removeItem(LASTKEY); } catch {} last = null; lastHere = null; } /* only what changes the numbers or their days */ lastFull = 0; HL = null; HLAT = 0; HLGEN++; }
+      const j = await r.json().catch(() => null) || {};
+      if (r.ok && !Array.isArray(j.settings?.sites)) {
+        SETMSG = { where, bad: true, text: "Couldn’t confirm the save. Reload Settings and sign in again if asked." };
+      } else if (r.ok) { SET = j; ok = true; SETMSG = { where, text: where === "ask" ? (change.ask ? "Saved. Ask AI is on: press ⌘K or the Ask button beside the dock." : "Saved. Ask AI is off.") : (["prefs", "mcp", "searchConsole"].includes(where)) ? "Saved." : change.op === "remove" ? (j.under ? `Removed. Its visits now count under ${j.under}.` : "Removed. It stops counting within about six minutes.") : "Saved. Counting starts within about six minutes." }; cache.clear(); if (change.op === "add" || change.op === "remove" || change.timezone != null) { try { localStorage.removeItem(LASTKEY); } catch {} last = null; lastHere = null; } /* only what changes the numbers or their days */ lastFull = 0; HL = null; HLAT = 0; HLGEN++; }
       else SETMSG = { where, bad: true, text: j.error === "sites" && j.bad ? `“${j.bad[0]}” isn’t a web address. Use the host only, like blog.example.com.` : j.error === "too-many" ? `Waggle counts up to ${j.max} sites.` : j.error === "timezone" ? "Pick a timezone from the list." : j.error === "demo" ? "This is the demo, so nothing is saved." : j.why || "Couldn’t save. Try again." };
     } catch { SETMSG = { where, bad: true, text: "Couldn’t save. Check your connection and try again." }; }
     SETBUSY = false;
-    if (ok && where === "searchConsole") searchResults.clear();
+    if (ok && (where === "searchConsole" || change.op === "add" || change.op === "remove")) searchResults.clear();
     if (q.v === "settings") paintSettings();
     return ok;
   }
@@ -1903,7 +1909,10 @@
     if (funnel?.draft) return;
     if (!last || !last.range || !last.range.includesNow) return; // past ranges never change
     const now = Date.now();
-    const fullDue = lastFull ? lastFull + FULL_EVERY : now;
+    // Use the existing refresh for the local day boundary, still respecting the read budget.
+    const midnight = +nParse(dayAdd(last.range.today, 1) + "T00:00");
+    // Once per boundary: a clock ahead of the server's passes midnight while the server still says yesterday.
+    const fullDue = !lastFull ? now : lastFull < midnight ? Math.min(lastFull + FULL_EVERY, midnight) : lastFull + FULL_EVERY;
     let kind = "full", at = Math.max(fullDue, nextRoom(plan()));
     if (waitingNow()) {
       const light = Math.max(now + LIGHT_EVERY, nextRoom(LIGHT + plan())); // always leave room for the next full refresh
@@ -2005,9 +2014,9 @@
     if (q.fdrop) return;
     PREV = seen.get(); // what you saw when you last left, here or in another tab
     const e = cache.get(dk(q));
-    if (q.v === "funnels" && !funnel?.draft && e && !fresh(e)) return load("full");
+    if (q.v === "settings") return;
+    if (!funnel?.draft && e && !fresh(e)) return load("full");
     if (last && !last.failedOnly && lastHere === dk(q)) { render(last); sizes(); }
-    if (Date.now() - lastFull > FULL_EVERY && e && e.v.range.includesNow) { lastFull = 0; cache.delete(dk(q)); } // a running screen went stale
     schedule();
   });
   $("#refresh").addEventListener("click", () => {
