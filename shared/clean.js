@@ -173,7 +173,9 @@ function offsetMs(t, tz) {
 export function atLocal(date, h, m, s, tz) {
   const [y, mo, d] = date.split("-").map(Number);
   const wall = Date.UTC(y, mo - 1, d, h, m, s);
-  const before = offsetMs(new Date(wall - 12 * 3600e3), tz), after = offsetMs(new Date(wall + 12 * 3600e3), tz);
+  // Look a full day either side: in UTC+13, wall minus 12 hours can already be past the jump.
+  const before = offsetMs(new Date(wall - 864e5), tz), after = offsetMs(new Date(wall + 864e5), tz);
+  if (before === after) return new Date(wall - before);
   const shows = (t) => t + offsetMs(new Date(t), tz) === wall;
   const ok = [wall - before, wall - after].filter(shows);
   if (ok.length) return new Date(Math.min(...ok));

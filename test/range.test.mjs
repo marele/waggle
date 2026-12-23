@@ -69,6 +69,18 @@ test("DST: a day that loses an hour is 23 hours long", () => {
   assert.equal(addDays("2026-03-28", 2), "2026-03-30");
 });
 
+test("yesterday's comparison handles skipped and repeated times even beyond UTC+12", () => {
+  const previous = (tz, now) => {
+    const instant = new Date(now);
+    return resolve(parseRange({}, tz, instant), tz, instant).prev.end.toISOString();
+  };
+  // 02:30 in Auckland moves forward to 03:30 in the spring gap, and uses the first 02:30 in autumn.
+  assert.equal(previous("Pacific/Auckland", "2026-09-27T13:30:00Z"), "2026-09-26T14:30:00.000Z");
+  assert.equal(previous("Pacific/Auckland", "2026-04-05T14:30:00Z"), "2026-04-04T13:30:00.000Z");
+  // Chatham skips 02:45–03:44. The previous day's 03:10 advances to 04:10.
+  assert.equal(previous("Pacific/Chatham", "2026-09-27T13:25:00Z"), "2026-09-26T14:25:00.000Z");
+});
+
 test("delta", () => {
   assert.equal(delta(150, 100), 50);
   assert.equal(delta(80, 100), -20);

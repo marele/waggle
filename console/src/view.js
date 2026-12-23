@@ -147,7 +147,7 @@ export async function view(url, env, cfg, version, now = new Date(), { visitLimi
     if (miss.length) { extraTop = await read(src, "pages", { start: cur.start, end: cur.end, ...siteParams(miss) }, tz); reads++; }
   }
   const windows = [{ start: x.start, now: x.includesNow ? now : new Date(x.end.getTime() - 1), bySite: true }];
-  if (compare) windows.push({ start: x.prev.start, now: new Date(x.prev.start.getTime() + 86399e3) });
+  if (compare) windows.push({ start: x.prev.start, now: new Date(x.start.getTime() - 1) });
   const [current, previous] = day && hrs ? shapeHourly(hrs, tz, windows) : [];
   return [200, {
     ...base,

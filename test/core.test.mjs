@@ -204,6 +204,16 @@ test("codex round 1 fixes", async () => {
   assert.equal((await checkAccess(req(nul + "." + nul + ".x"), env, AX)).why, "token");
 });
 
+test("Live and hourly charts accept Unix seconds and milliseconds as numbers or strings", async () => {
+  const { shapeHours, shapeVisits } = await import("../console/src/query.js");
+  const start = new Date("2026-12-02T00:00:00Z");
+  const now = new Date("2026-12-02T08:00:00Z");
+  for (const t of [+now / 1000, String(+now / 1000), +now, String(+now)]) {
+    assert.equal(shapeVisits([{ t, site: "a.com" }])[0][0], now.toISOString());
+    assert.equal(shapeHours([{ b: t, views: 3 }], start, "UTC", now).hours[8].views, 3);
+  }
+});
+
 test("slice 1b: hours, boards, latest", async () => {
   const { shapeHours, shapeBoards, shapeLatest } = await import("../console/src/query.js");
   // Kolkata (+5:30): UTC buckets land in the right local hour; hours to come are null.

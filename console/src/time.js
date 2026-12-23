@@ -1,8 +1,10 @@
-// Analytics Engine can send a UTC SQL timestamp or a Unix time.
-export function sqlTimestamp(value, digitStrings = false) {
+// A UTC SQL timestamp or a Unix time (seconds or milliseconds, sometimes sent as a string).
+export function sqlTimestamp(value) {
   if (value == null || value === "") return null;
   const text = String(value);
-  if (digitStrings && /^\d+$/.test(text)) return new Date(+text * (text.length <= 10 ? 1000 : 1));
-  if (!digitStrings && typeof value === "number") return new Date(value < 1e12 ? value * 1000 : value);
+  if (typeof value === "number" || /^\d+$/.test(text)) {
+    const n = Number(value);
+    return new Date(n < 1e10 ? n * 1000 : n);
+  }
   return new Date(text.replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(text) ? "" : "Z"));
 }

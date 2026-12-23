@@ -17,7 +17,7 @@ import { read, siteParams } from "./query.js";
 export const READ_LIMIT = 10000; // Analytics Engine, Workers Free: read queries a day
 const KEPT = 90 * 864e5; // Analytics Engine keeps about 90 days
 
-const sqlIso = (v) => { const t = sqlTimestamp(v, true); return t && !isNaN(t) ? t.toISOString() : null; };
+const sqlIso = (v) => { const t = sqlTimestamp(v); return t && !isNaN(t) ? t.toISOString() : null; };
 
 function about(env, cfg, gate, version) {
   const account = /^[0-9a-f]{32}$/.test(String(env.ACCOUNT_ID || "")) ? env.ACCOUNT_ID : "";
